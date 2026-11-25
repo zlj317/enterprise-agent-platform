@@ -1,9 +1,9 @@
 package com.railway.agent.security;
 
 import com.railway.agent.common.ApiException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -28,9 +28,14 @@ class PermissionServiceTest {
     @Mock
     private JdbcTemplate jdbc;
 
-    /** Mockito 将模拟持久化依赖注入真实授权服务。 */
-    @InjectMocks
+    /** 每个测试使用独立缓存，避免用例之间共享权限判定。 */
     private PermissionService permissions;
+
+    /** 显式构造共享服务，确保注入模拟数据库访问器。 */
+    @BeforeEach
+    void setUp() {
+        permissions = new PermissionService(jdbc);
+    }
 
     /** 缺少主体时必须返回 401，而不是空指针或放行。 */
     @Test

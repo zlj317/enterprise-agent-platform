@@ -25,7 +25,7 @@ class RagSidecarClientTest {
     @Test
     void disabledModeReturnsLocalCandidatesWithoutCallingTheSidecar() {
         // 端口 1 有意设为不可达；成功证明关闭分支不会发出 HTTP 调用。
-        RagSidecarClient client = new RagSidecarClient(objectMapper, "http://127.0.0.1:1", false);
+        RagSidecarClient client = new RagSidecarClient(objectMapper, "http://127.0.0.1:1", false, 20, 80, 2000, 15000);
         List<Map<String, Object>> documents = List.of(
                 Map.of("content", "first"),
                 Map.of("content", "second")
@@ -58,7 +58,7 @@ class RagSidecarClientTest {
 
         try {
             RagSidecarClient client = new RagSidecarClient(objectMapper,
-                    "http://127.0.0.1:" + server.getAddress().getPort(), true);
+                    "http://127.0.0.1:" + server.getAddress().getPort(), true, 20, 80, 2000, 15000);
             // 一百个候选用于触发请求上限，同时保留足够数据验证索引重映射。
             List<Map<String, Object>> documents = new ArrayList<>();
             for (int index = 0; index < 100; index++) {

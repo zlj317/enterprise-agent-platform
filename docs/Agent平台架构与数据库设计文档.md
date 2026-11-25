@@ -1033,6 +1033,78 @@ Service → Mapper（MyBatis-Plus）
 
 详细映射与 DDL 见第六章。
 
+### 5.10 当前后端代码的分层规范（JDBC 实现基线）
+
+当前仓库使用 Spring JDBC 的 `JdbcTemplate` / `NamedParameterJdbcTemplate`，没有引入 MyBatis。
+因此代码分层以 **Controller → Service → Repository（DAO）→ Database** 为实际落地标准；
+DTO/VO 使用 Java `record` 或专用模型承载请求与响应，避免把数据库行直接暴露给 HTTP 层。
+
+```text
+Browser / OpenAPI Client
+        │ HTTP + JSON
+        ▼
+Controller（api / micro.*.api）
+  - 只负责路由、参数绑定、认证主体获取和 HTTP 响应包装
+  - 禁止出现 SQL、表名拼接、Webhook 外部调用和配置默认值
+        │ DTO / Request VO
+        ▼
+Service（service / micro.*.service）
+  - 权限校验、业务校验、幂等、事务边界和领域编排
+  - 复杂且存在多种实现的业务定义接口，并由 XxxServiceImpl 实现
+  - 简单查询/命令可以使用 final 具体类，不为分层机械增加空接口
+        │ 领域对象 / Map 投影
+        ▼
+Repository / DAO（repository / micro.*.repository）
+  - SQL 唯一存放位置，统一使用绑定参数
+  - 动态表名只能来自 Repository 内部的固定白名单或 switch
+  - 负责租户条件、软删除条件和数据库字段映射
+        ▼
+MySQL 8.4 / DM8 / H2 Demo
+```
+
+推荐的单服务包结构：
+
+```text
+com.railway.agent
+├── api                 # HTTP Controller，保持薄层
+├── dto                 # Request / Response VO，record 优先
+├── service             # 业务用例、权限、幂等和事务编排
+│   └── impl            # 仅在需要接口多实现时使用
+├── repository          # DAO / Repository，SQL 只在这里
+├── domain              # 可选的领域模型、状态枚举和值对象
+├── config              # 配置属性绑定、Bean 和技术配置
+├── security            # 认证、授权和审计横切能力
+└── common              # 统一响应、异常、分页和基础工具
+```
+
+微服务版沿用同一规则，并在服务内部增加领域子包，例如：
+
+```text
+com.railway.agent.micro.quota
+├── QuotaController.java
+├── dto/QuotaRequest.java
+├── service/QuotaService.java
+└── repository/QuotaRepository.java
+```
+
+一条典型接口的职责示例：
+
+| 类型 | 示例方法 | 允许做的事 | 禁止做的事 |
+|---|---|---|---|
+| Controller | `POST /api/v1/governance/bills/generate` | 接收 `BillRequest`、获取 `AuthUser`、调用 Service、返回 `ApiResponse` | 拼 SQL、决定账单状态、直接访问数据库 |
+| Service | `generateBills(user, month, key)` | 权限校验、月份规范化、幂等、审计、事务编排 | 编写具体 SQL |
+| Repository | `sumUsageByMonth(tenantId, month)` | 参数化聚合查询、租户过滤、结果映射 | HTTP 权限判断、响应包装 |
+| DTO/VO | `BillRequest`、`UsageView` | 描述输入输出契约 | 携带 JDBC 或表结构细节 |
+
+配置与注释标准：
+
+1. **运行配置全部进入 `application*.yml`、环境变量或部署清单**：服务地址、超时、重试次数、缓存容量、密钥引用、上传限制、分页上限和业务保留天数均不得以魔法数散落在 Java 代码中。
+2. **安全密钥不在配置文件中写真实值**：YAML 只保留环境变量占位符；本地演示密钥必须明显标记为 demo，非 demo 模式启动时强制拒绝默认密钥。
+3. **Java 注释使用中文**：包、类、字段、构造器、公共方法、关键分支、SQL 安全和事务边界都应有注释；注释说明“为什么这样做、风险是什么”，不是逐字翻译代码。
+4. **SQL 必须参数化**：值使用 `?` 或命名参数；标识符只能来自可信白名单，禁止把客户端字符串直接拼入 SQL。
+5. **事务放在 Service**：跨多条写入的用例由 Service 的 `@Transactional` 控制，Controller 不直接操作数据库，也不承担事务职责。
+6. **保持 API 兼容**：分层重构只改变内部调用关系，不改变既有 URL、请求字段、响应信封、权限码和状态码。
+
 ---
 
 ## 第六章 数据库设计（MySQL 8.4 / 达梦 DM8 双兼容）

@@ -33,11 +33,11 @@
                 <!-- 在本地识别占位符名称，使用户输入过程中即可看到对应变量输入框。 -->
                 <div v-if="promptVariables.length" class="form-grid variable-grid">
                   <el-form-item v-for="name in promptVariables" :key="name" :label="name">
-                    <el-input v-model="variables[name]" :placeholder="`Value for ${name}`" />
+                    <el-input v-model="variables[name]" :placeholder="translateKey('Value for {name}', { name })" />
                   </el-form-item>
                 </div>
                 <div class="flex-between">
-                  <span class="muted" style="font-size:11px">Use <code v-pre>{{ variable }}</code> placeholders · {{ editorContent.length }} characters</span>
+                  <span class="muted" style="font-size:11px">{{ characterHint }}</span>
                   <el-button type="primary" :loading="compiling" @click="compile">Compile & validate</el-button>
                 </div>
               </el-form>
@@ -89,8 +89,8 @@
           <el-table :data="experiments" stripe>
             <el-table-column prop="name" label="Experiment" min-width="190" />
             <el-table-column prop="metric" label="Metric" width="130" />
-            <el-table-column label="Traffic split" width="150"><template #default="{ row }">A {{ row.traffic_ratio }}% / B {{ 100 - row.traffic_ratio }}%</template></el-table-column>
-            <el-table-column label="Scores" width="160"><template #default="{ row }">A {{ number(row.variant_a_score) }} · B {{ number(row.variant_b_score) }}</template></el-table-column>
+            <el-table-column label="Traffic split" width="150"><template #default="{ row }">{{ translateKey('A {a}% / B {b}%', { a: row.traffic_ratio, b: 100 - row.traffic_ratio }) }}</template></el-table-column>
+            <el-table-column label="Scores" width="160"><template #default="{ row }">{{ translateKey('A {a} · B {b}', { a: number(row.variant_a_score), b: number(row.variant_b_score) }) }}</template></el-table-column>
             <el-table-column label="State" width="120"><template #default="{ row }"><StatusTag :value="row.state" /></template></el-table-column>
             <el-table-column prop="winner" label="Winner" width="100" />
             <el-table-column label="Actions" width="180"><template #default="{ row }"><el-button link type="primary" @click="openExperiment(row)">Edit</el-button><el-button v-if="row.state === 'RUNNING'" link type="success" @click="concludeExperiment(row)">Conclude</el-button></template></el-table-column>
@@ -133,7 +133,7 @@
 
     <!-- 实验版本选择器仅引用当前租户拥有的已发布或草稿版本 ID。 -->
     <el-dialog v-model="experimentDialog" :title="editingExperiment ? 'Edit experiment' : 'New experiment'" width="620px">
-      <el-form label-position="top" :model="experimentForm"><div class="form-grid"><el-form-item label="Name"><el-input v-model="experimentForm.name" /></el-form-item><el-form-item label="Application"><el-select v-model="experimentForm.app_id" style="width:100%"><el-option v-for="app in apps" :key="app.app_id" :label="app.app_name" :value="app.app_id" /></el-select></el-form-item><el-form-item label="Variant A version"><el-select v-model="experimentForm.variant_a" style="width:100%"><el-option v-for="version in versionCatalog" :key="version.version_id" :label="`${version.version_no} · template ${version.template_id}`" :value="version.version_id" /></el-select></el-form-item><el-form-item label="Variant B version"><el-select v-model="experimentForm.variant_b" style="width:100%"><el-option v-for="version in versionCatalog" :key="version.version_id" :label="`${version.version_no} · template ${version.template_id}`" :value="version.version_id" /></el-select></el-form-item><el-form-item label="Traffic to A (%)"><el-input-number v-model="experimentForm.traffic_ratio" :min="1" :max="99" style="width:100%" /></el-form-item><el-form-item label="Metric"><el-select v-model="experimentForm.metric" style="width:100%"><el-option label="Satisfaction" value="satisfaction" /><el-option label="Accuracy" value="accuracy" /><el-option label="Safety" value="safety" /></el-select></el-form-item></div></el-form>
+      <el-form label-position="top" :model="experimentForm"><div class="form-grid"><el-form-item label="Name"><el-input v-model="experimentForm.name" /></el-form-item><el-form-item label="Application"><el-select v-model="experimentForm.app_id" style="width:100%"><el-option v-for="app in apps" :key="app.app_id" :label="app.app_name" :value="app.app_id" /></el-select></el-form-item><el-form-item label="Variant A version"><el-select v-model="experimentForm.variant_a" style="width:100%"><el-option v-for="version in versionCatalog" :key="version.version_id" :label="translateKey('{version} · template {template}', { version: version.version_no, template: version.template_id })" :value="version.version_id" /></el-select></el-form-item><el-form-item label="Variant B version"><el-select v-model="experimentForm.variant_b" style="width:100%"><el-option v-for="version in versionCatalog" :key="version.version_id" :label="translateKey('{version} · template {template}', { version: version.version_no, template: version.template_id })" :value="version.version_id" /></el-select></el-form-item><el-form-item label="Traffic to A (%)"><el-input-number v-model="experimentForm.traffic_ratio" :min="1" :max="99" style="width:100%" /></el-form-item><el-form-item label="Metric"><el-select v-model="experimentForm.metric" style="width:100%"><el-option label="Satisfaction" value="satisfaction" /><el-option label="Accuracy" value="accuracy" /><el-option label="Safety" value="safety" /></el-select></el-form-item></div></el-form>
       <template #footer><el-button @click="experimentDialog=false">Cancel</el-button><el-button type="primary" @click="saveExperiment">Save experiment</el-button></template>
     </el-dialog>
 
@@ -154,9 +154,13 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Edit, Plus } from '@element-plus/icons-vue'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api/http'
+import { translateKey } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
 import StatusTag from '../components/StatusTag.vue'
+
+const { t } = useI18n()
 
 // 模板、版本、片段、实验和应用相互引用，因此一次性并发加载全部目录。
 const templates = ref<any[]>([])
@@ -171,6 +175,7 @@ const compiled = ref<any>(null)
 const variables = ref<Record<string, string>>({})
 // ID 统一按字符串比较，避免大整数版本号或模板 ID 丢失精度。
 const filteredVersions = computed(() => versionCatalog.value.filter(version => String(version.template_id) === String(selected.value?.template_id)))
+const characterHint = computed(() => translateKey('Use {variable} placeholders · {count} characters', { variable: '{{ variable }}', count: editorContent.value.length }))
 // 按出现顺序识别 {{ name }} 占位符并去重，再生成变量输入表单。
 const promptVariables = computed(() => {
   const names = new Set<string>()
@@ -246,12 +251,12 @@ async function saveTemplateDialog() {
     if (typeof payload.variables === 'string') payload.variables = JSON.parse(payload.variables)
     if (editingTemplate.value) await api.put(`/api/v1/resources/prompt-templates/${selected.value.template_id}`, payload)
     else await api.post('/api/v1/resources/prompt-templates', payload)
-    templateDialog.value = false; await load(); ElMessage.success('Template saved')
+    templateDialog.value = false; await load(); ElMessage.success(t('Template saved'))
   } catch (error: any) { ElMessage.error(error.message) }
 }
 /** 确认删除模板，清空当前选择后重新加载可用模板。 */
 async function removeTemplate() {
-  try { await ElMessageBox.confirm('Delete this prompt template?', 'Confirm deletion', { type:'warning' }); await api.del(`/api/v1/resources/prompt-templates/${selected.value.template_id}`); selected.value = null; await load() }
+  try { await ElMessageBox.confirm(t('Delete this prompt template?'), t('Confirm deletion'), { type:'warning' }); await api.del(`/api/v1/resources/prompt-templates/${selected.value.template_id}`); selected.value = null; await load() }
   catch (error: any) { if (error !== 'cancel') ElMessage.error(error.message) }
 }
 /** 以当前编辑器内容初始化新草稿，并填入仅用于展示的粗略 Token 估算。 */
@@ -261,19 +266,19 @@ function openVersion() {
 }
 /** 持久化与当前选中模板绑定的草稿版本。 */
 async function saveVersion() {
-  try { await api.post('/api/v1/resources/prompt-versions', { ...versionForm, template_id:selected.value.template_id }); versionDialog.value = false; await load(); ElMessage.success('Draft version created') }
+  try { await api.post('/api/v1/resources/prompt-versions', { ...versionForm, template_id:selected.value.template_id }); versionDialog.value = false; await load(); ElMessage.success(t('Draft version created')) }
   catch (error: any) { ElMessage.error(error.message) }
 }
 /** 将历史版本内容载入编辑器，但不修改数据库中已存储版本。 */
-function loadVersion(row: any) { editorContent.value = row.content; compiled.value = null; ElMessage.info(`Loaded ${row.version_no}`) }
+function loadVersion(row: any) { editorContent.value = row.content; compiled.value = null; ElMessage.info(translateKey('Loaded {version}', { version: row.version_no })) }
 /** 调用受治理的发布接口将草稿转为已发布版本，并刷新生命周期状态。 */
 async function publishVersion(row: any) {
-  try { await api.post(`/api/v1/prompts/versions/${row.version_id}/publish`, { changeNote:'Published from Prompt Studio' }); await load(); ElMessage.success('Version published') }
+  try { await api.post(`/api/v1/prompts/versions/${row.version_id}/publish`, { changeNote:t('Published from Prompt Studio') }); await load(); ElMessage.success(t('Version published')) }
   catch (error: any) { ElMessage.error(error.message) }
 }
 /** 确认删除选中的提示词版本。 */
 async function deleteVersion(row: any) {
-  try { await ElMessageBox.confirm(`Delete version ${row.version_no}?`, 'Confirm deletion', { type:'warning' }); await api.del(`/api/v1/resources/prompt-versions/${row.version_id}`); await load() }
+  try { await ElMessageBox.confirm(translateKey('Delete version {version}?', { version: row.version_no }), t('Confirm deletion'), { type:'warning' }); await api.del(`/api/v1/resources/prompt-versions/${row.version_id}`); await load() }
   catch (error: any) { if (error !== 'cancel') ElMessage.error(error.message) }
 }
 /** 使用已填变量编译未保存内容，使缺失占位符在预览阶段暴露。 */
@@ -296,7 +301,7 @@ async function saveFragment() {
     const payload = writablePayload(fragmentForm, 'fragment_id')
     if (editingFragment.value) await api.put(`/api/v1/resources/prompt-fragments/${selectedFragment.value?.fragment_id}`, payload)
     else await api.post('/api/v1/resources/prompt-fragments', payload)
-    fragmentDialog.value = false; await load(); ElMessage.success('Fragment saved')
+    fragmentDialog.value = false; await load(); ElMessage.success(t('Fragment saved'))
   }
   catch (error: any) { ElMessage.error(error.message) }
 }
@@ -304,7 +309,7 @@ async function saveFragment() {
 async function editFragment(row: any) { selectedFragment.value = row; openFragment(row) }
 /** 确认删除片段；若存在使用影响，由后端返回具体信息。 */
 async function deleteFragment(row: any) {
-  try { await ElMessageBox.confirm('Delete this fragment?', 'Confirm deletion', { type:'warning' }); await api.del(`/api/v1/resources/prompt-fragments/${row.fragment_id}`); await load() }
+  try { await ElMessageBox.confirm(t('Delete this fragment?'), t('Confirm deletion'), { type:'warning' }); await api.del(`/api/v1/resources/prompt-fragments/${row.fragment_id}`); await load() }
   catch (error: any) { if (error !== 'cancel') ElMessage.error(error.message) }
 }
 /** 重置渲染输入和输出，避免上一个片段的渲染内容泄漏到当前片段。 */
@@ -328,13 +333,13 @@ async function saveExperiment() {
     const payload = writablePayload(experimentForm, 'experiment_id')
     if (editingExperiment.value) await api.put(`/api/v1/resources/prompt-experiments/${selectedExperiment.value?.experiment_id}`, payload)
     else await api.post('/api/v1/resources/prompt-experiments', payload)
-    experimentDialog.value = false; await load(); ElMessage.success('Experiment saved')
+    experimentDialog.value = false; await load(); ElMessage.success(t('Experiment saved'))
   }
   catch (error: any) { ElMessage.error(error.message) }
 }
 /** 请求服务端结束运行中的实验，并记录获胜版本。 */
 async function concludeExperiment(row: any) {
-  try { const result = await api.post(`/api/v1/prompts/experiments/${row.experiment_id}/conclude`, {}); ElMessage.success(`Experiment concluded · winner ${result.winner}`); await load() }
+  try { const result = await api.post(`/api/v1/prompts/experiments/${row.experiment_id}/conclude`, {}); ElMessage.success(translateKey('Experiment concluded · winner {winner}', { winner: result.winner })); await load() }
   catch (error: any) { ElMessage.error(error.message) }
 }
 // 工作区首次挂载时加载全部提示词相关目录。

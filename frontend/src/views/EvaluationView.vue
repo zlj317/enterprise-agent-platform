@@ -15,7 +15,7 @@
         <div v-loading="runsLoading" class="eval-run-list">
           <div v-for="run in runs" :key="run.eval_run_id" class="eval-run-item" :class="{ active: String(run.eval_run_id) === String(selectedRunId) }" @click="selectRun(run)">
             <div class="flex-between"><strong>{{ run.name }}</strong><StatusTag :value="run.state" /></div>
-            <div class="muted" style="font-size:11px;margin-top:6px">App {{ run.app_id }} · {{ run.model_code }}</div>
+            <div class="muted" style="font-size:11px;margin-top:6px">{{ translateKey('App {id} · {model}', { id: run.app_id, model: run.model_code }) }}</div>
             <el-progress :percentage="run.total_cases ? Math.round(run.done_cases / run.total_cases * 100) : 0" :show-text="false" :stroke-width="4" class="mt-16" />
             <div class="flex-between mt-16"><span class="muted" style="font-size:10px">{{ run.create_time }}</span><strong class="text-success">{{ score(run.avg_score) }}</strong></div>
           </div>
@@ -24,7 +24,7 @@
 
       <el-card v-if="detail" v-loading="detailLoading" class="tabs-card">
         <div class="flex-between">
-          <div><h2 style="margin:0">{{ detail.name }}</h2><p class="muted" style="font-size:12px;margin:6px 0 0">{{ detail.done_cases }}/{{ detail.total_cases }} cases · {{ detail.model_code }}</p></div>
+          <div><h2 style="margin:0">{{ detail.name }}</h2><p class="muted" style="font-size:12px;margin:6px 0 0">{{ translateKey('{done}/{total} cases · {model}', { done: detail.done_cases, total: detail.total_cases, model: detail.model_code }) }}</p></div>
           <StatusTag :value="detail.state" />
         </div>
         <div class="metric-strip mt-24">
@@ -35,7 +35,7 @@
         <!-- 只有后端找到可比较的已完成基线运行时，才展示差异值。 -->
         <div v-if="detail.baselineComparison?.available" class="baseline-banner">
           <el-icon><TrendCharts /></el-icon><strong>Baseline comparison</strong>
-          <span v-for="(value, key) in detail.baselineComparison.delta" :key="key" class="delta-pill" :class="Number(value) >= 0 ? 'positive' : 'negative'">{{ metricLabel(String(key)) }} {{ Number(value) > 0 ? '+' : '' }}{{ Number(value).toFixed(2) }}</span>
+          <span v-for="(value, key) in detail.baselineComparison.delta" :key="key" class="delta-pill" :class="Number(value) >= 0 ? 'positive' : 'negative'">{{ translateKey('{metric} {delta}', { metric: metricLabel(String(key)), delta: `${Number(value) > 0 ? '+' : ''}${Number(value).toFixed(2)}` }) }}</span>
         </div>
         <div class="toolbar mt-24"><h3 class="section-title" style="margin:0">Case results</h3><el-button :icon="Download" @click="exportResults">Export CSV</el-button></div>
         <el-table :data="detail.results || []" stripe>
@@ -56,10 +56,10 @@
         <div class="form-grid">
           <el-form-item label="Run name"><el-input v-model="startForm.name" /></el-form-item>
           <el-form-item label="Agent application"><el-select v-model="startForm.appId" style="width:100%"><el-option v-for="app in apps" :key="app.app_id" :label="app.app_name" :value="app.app_id" /></el-select></el-form-item>
-          <el-form-item label="Prompt version"><el-select v-model="startForm.promptVersionId" clearable style="width:100%"><el-option v-for="version in versions" :key="version.version_id" :label="`${version.version_no} · template ${version.template_id}`" :value="version.version_id" /></el-select></el-form-item>
+          <el-form-item label="Prompt version"><el-select v-model="startForm.promptVersionId" clearable style="width:100%"><el-option v-for="version in versions" :key="version.version_id" :label="translateKey('{version} · template {template}', { version: version.version_no, template: version.template_id })" :value="version.version_id" /></el-select></el-form-item>
           <el-form-item label="Model override"><el-select v-model="startForm.modelCode" clearable style="width:100%"><el-option v-for="model in models" :key="model.model_code" :label="model.model_name" :value="model.model_code" /></el-select></el-form-item>
           <el-form-item label="Baseline run"><el-select v-model="startForm.baselineRunId" clearable style="width:100%"><el-option v-for="run in runs" :key="run.eval_run_id" :label="run.name" :value="run.eval_run_id" /></el-select></el-form-item>
-          <el-form-item label="Evaluation cases" class="span-2"><el-select v-model="startForm.caseIds" multiple style="width:100%" placeholder="Leave empty to use all active cases"><el-option v-for="item in cases" :key="item.case_id" :label="`${item.category} · ${item.question}`" :value="item.case_id" /></el-select></el-form-item>
+          <el-form-item label="Evaluation cases" class="span-2"><el-select v-model="startForm.caseIds" multiple style="width:100%" placeholder="Leave empty to use all active cases"><el-option v-for="item in cases" :key="item.case_id" :label="`${t(item.category)} · ${item.question}`" :value="item.case_id" /></el-select></el-form-item>
         </div>
       </el-form>
       <template #footer><el-button @click="startDialog=false">Cancel</el-button><el-button type="primary" :loading="starting" @click="start">Start evaluation</el-button></template>
@@ -97,10 +97,14 @@
  */
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Download, Histogram, Refresh, TrendCharts, VideoPlay } from '@element-plus/icons-vue'
 import { api } from '../api/http'
+import { translateKey } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
 import StatusTag from '../components/StatusTag.vue'
+
+const { t } = useI18n()
 
 // 选择器目录只在初始化时加载；运行列表和详情数据独立更新。
 const runs = ref<any[]>([])
@@ -126,7 +130,7 @@ let timer: ReturnType<typeof setInterval> | null = null
 /** 格式化小数评分，或将准确率字段换算为百分比。 */
 function score(value: any, multiplier = 1) { return `${(Number(value || 0) * multiplier).toFixed(multiplier === 100 ? 1 : 2)}${multiplier === 100 ? '%' : ''}` }
 /** 将后端指标键转换为简洁的基线对比标签。 */
-function metricLabel(key: string) { return ({ avg_score:'Score', accuracy:'Accuracy', tool_accuracy:'Tool', avg_latency_ms:'Latency' } as Record<string,string>)[key] || key }
+function metricLabel(key: string) { const label = ({ avg_score:'Score', accuracy:'Accuracy', tool_accuracy:'Tool', avg_latency_ms:'Latency' } as Record<string,string>)[key] || key; return t(label) }
 /** 加载运行列表；尚未选择运行时自动查看首条记录。 */
 async function loadRuns() {
   runsLoading.value = true
@@ -153,7 +157,7 @@ async function loadDetail() {
 /** 创建异步评测运行，并选中返回记录以启动后续轮询。 */
 async function start() {
   starting.value = true
-  try { const run = await api.post('/api/v1/evaluations/runs', { ...startForm, name:startForm.name || `Evaluation ${new Date().toLocaleString()}` }); startDialog.value = false; await loadRuns(); await selectRun(run); ElMessage.success('Evaluation started') }
+  try { const run = await api.post('/api/v1/evaluations/runs', { ...startForm, name:startForm.name || translateKey('Evaluation {date}', { date: new Date().toLocaleString() }) }); startDialog.value = false; await loadRuns(); await selectRun(run); ElMessage.success(t('Evaluation started')) }
   catch (error: any) { ElMessage.error(error.message) } finally { starting.value = false }
 }
 /** 打开只读用例详情，不改变当前选中的评测运行。 */
@@ -162,12 +166,12 @@ function openResult(row: any) { selectedResult.value = row; resultVisible.value 
 function openLabel(row: any) { selectedResult.value = row; Object.assign(labelForm, { label:'CORRECT', comment:'' }); labelDialog.value = true }
 /** 保存人工标注并刷新详情，展示服务端确认后的值。 */
 async function saveLabel() {
-  try { await api.put(`/api/v1/evaluations/results/${selectedResult.value.result_id}/label`, { ...labelForm }); ElMessage.success('Human label saved'); labelDialog.value = false; await loadDetail() }
+  try { await api.put(`/api/v1/evaluations/results/${selectedResult.value.result_id}/label`, { ...labelForm }); ElMessage.success(t('Human label saved')); labelDialog.value = false; await loadDetail() }
   catch (error: any) { ElMessage.error(error.message) }
 }
 /** 将当前用例结果导出为带 BOM 的 UTF-8 CSV，以兼容 Excel。 */
 function exportResults() {
-  if (!detail.value?.results?.length) return ElMessage.warning('No results to export')
+  if (!detail.value?.results?.length) return ElMessage.warning(t('No results to export'))
   const headers = ['category','question','expected_answer','actual_answer','final_score','passed','latency_ms','failure_reason']
   // 转义内嵌引号，确保答案中的逗号和换行仍保留在同一 CSV 字段内。
   const rows = detail.value.results.map((row: any) => headers.map(key => `"${String(row[key] ?? '').replaceAll('"','""')}"`).join(','))

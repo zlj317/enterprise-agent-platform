@@ -8,9 +8,9 @@
     <!-- 摘要数值仅描述本页面加载的数量有上限的模型目录。 -->
     <div class="stats-grid">
       <div class="stat-card"><div class="stat-label">Configured models</div><div class="stat-value">{{ models.length }}</div><div class="stat-foot">Across all providers</div></div>
-      <div class="stat-card" style="--stat-color:#16a34a"><div class="stat-label">Healthy</div><div class="stat-value">{{ healthy }}</div><div class="stat-foot">Ready for routing</div></div>
-      <div class="stat-card" style="--stat-color:#0ea5e9"><div class="stat-label">Context capacity</div><div class="stat-value">{{ maxContext }}K</div><div class="stat-foot">Largest configured window</div></div>
-      <div class="stat-card" style="--stat-color:#d97706"><div class="stat-label">Routing policies</div><div class="stat-value">{{ routes.length }}</div><div class="stat-foot">Weighted strategies</div></div>
+      <div class="stat-card" style="--stat-color:var(--success)"><div class="stat-label">Healthy</div><div class="stat-value">{{ healthy }}</div><div class="stat-foot">Ready for routing</div></div>
+      <div class="stat-card" style="--stat-color:var(--info)"><div class="stat-label">Context capacity</div><div class="stat-value">{{ maxContext }}K</div><div class="stat-foot">Largest configured window</div></div>
+      <div class="stat-card" style="--stat-color:var(--warning)"><div class="stat-label">Routing policies</div><div class="stat-value">{{ routes.length }}</div><div class="stat-foot">Weighted strategies</div></div>
     </div>
 
     <el-card class="tabs-card">
@@ -44,11 +44,14 @@
 
 <script setup lang="ts">
 /** 模型网关管理与安全的连接测试结果查看。 */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Refresh } from '@element-plus/icons-vue'
 import { api } from '../api/http'
 import PageHeader from '../components/PageHeader.vue'
+
+const { t } = useI18n()
 import StatusTag from '../components/StatusTag.vue'
 import ResourceManager from '../components/ResourceManager.vue'
 import type { ResourceField } from '../components/ResourceManager.vue'
@@ -59,8 +62,12 @@ const routes = ref<any[]>([])
 const tab = ref('models')
 const testing = ref(false)
 const testModelId = ref<any>()
-// 预置简短测试提示，降低连接检查意外消耗 Token 的风险。
-const testPrompt = ref('请确认模型网关连接正常。')
+// 预置简短测试提示；未编辑时随语言切换，避免英文界面出现中文输入。
+const defaultTestPrompt = computed(() => t('Please confirm that the model gateway connection is working.'))
+const testPrompt = ref(defaultTestPrompt.value)
+watch(defaultTestPrompt, value => {
+  if (['Please confirm that the model gateway connection is working.', '请确认模型网关连接正常。'].includes(testPrompt.value)) testPrompt.value = value
+})
 const testResult = ref<any>(null)
 // 健康状态是已持久化的配置结果，不是持续供应商探测。
 const healthy = computed(() => models.value.filter(model => model.health_status === 'HEALTHY').length)
@@ -95,7 +102,7 @@ function openTest(row: any) { testModelId.value = row.model_id; document.querySe
 /** 发送受治理测试提示，并保留成功或失败输出用于调试。 */
 async function runTest() {
   testing.value = true
-  try { testResult.value = await api.post(`/api/v1/governance/models/${testModelId.value}/test`, { prompt:testPrompt.value }); ElMessage.success('Model connection test completed') }
+  try { testResult.value = await api.post(`/api/v1/governance/models/${testModelId.value}/test`, { prompt:testPrompt.value }); ElMessage.success(t('Model connection test completed')) }
   catch (error: any) { testResult.value = { success:false, error:error.message }; ElMessage.error(error.message) } finally { testing.value = false }
 }
 // 首次加载目录时同时准备默认连接测试模型。

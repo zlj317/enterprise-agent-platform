@@ -31,7 +31,7 @@
           <ResourceManager ref="toolManager" resource="tools" id-key="tool_id" :fields="toolFields" :columns="toolColumns">
             <template #actions="{ row }"><el-button link type="primary" @click="openInvocation(row)">Invoke</el-button></template>
             <template #health_status="{ row }"><StatusTag :value="row.health_status" /></template>
-            <template #risk_level="{ row }"><el-tag :type="row.risk_level === 'HIGH' ? 'danger' : row.risk_level === 'READ' ? 'success' : 'warning'" effect="plain" size="small">{{ row.risk_level }}</el-tag></template>
+            <template #risk_level="{ row }"><el-tag :type="row.risk_level === 'HIGH' ? 'danger' : row.risk_level === 'LOW' ? 'success' : 'warning'" effect="plain" size="small">{{ row.risk_level }}</el-tag></template>
           </ResourceManager>
         </el-tab-pane>
         <!-- 应用工具绑定决定应用在运行时可请求哪些已批准工具。 -->
@@ -53,7 +53,7 @@
     <el-card class="tabs-card mt-24">
       <div class="flex-between"><div><h3 style="margin:0">Tool invocation console</h3><span class="muted" style="font-size:12px">Validate permissions, schema, rate limits, and circuit-breaker behavior.</span></div><el-tag effect="plain">Governed execution</el-tag></div>
       <div class="form-grid mt-16">
-        <el-form-item label="Tool"><el-select v-model="invocation.code" style="width:100%" @change="schemaChanged"><el-option v-for="tool in tools" :key="tool.tool_code" :label="`${tool.tool_name} · ${tool.tool_code}`" :value="tool.tool_code" /></el-select></el-form-item>
+        <el-form-item label="Tool"><el-select v-model="invocation.code" style="width:100%" @change="schemaChanged"><el-option v-for="tool in tools" :key="tool.tool_code" :label="toolOptionLabel(tool)" :value="tool.tool_code" /></el-select></el-form-item>
         <el-form-item label="Input arguments (JSON)"><el-input v-model="invocation.arguments" type="textarea" :rows="5" class="mono" /></el-form-item>
       </div>
       <div class="flex gap-8"><el-button type="primary" :loading="invoking" @click="invoke">Invoke tool</el-button><el-button @click="schemaChanged">Reset to schema</el-button></div>
@@ -61,7 +61,7 @@
     </el-card>
 
     <!-- 发现结果是服务端元数据；仅展示结果不会自动批准工具。 -->
-    <el-drawer v-model="discoveryVisible" :title="`${selectedServer?.server_name || 'Server'} · discovered tools`" size="620px">
+    <el-drawer v-model="discoveryVisible" :title="translateKey('{server} · discovered tools', { server: selectedServer?.server_name || t('Server') })" size="620px">
       <el-table :data="discovered" stripe>
         <el-table-column prop="tool_code" label="Tool" min-width="180" />
         <el-table-column prop="tool_name" label="Name" min-width="160" />
@@ -76,12 +76,16 @@
 /** MCP 服务器与工具管理、基于 Schema 生成示例参数，以及受治理的测试调用。 */
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Refresh } from '@element-plus/icons-vue'
 import { api } from '../api/http'
+import { translateKey } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
 import StatusTag from '../components/StatusTag.vue'
 import ResourceManager from '../components/ResourceManager.vue'
 import type { ResourceField } from '../components/ResourceManager.vue'
+
+const { t } = useI18n()
 
 // 通用资源管理器暴露 load()，使健康探测等业务操作后能刷新当前表格。
 const tab = ref('servers')
@@ -96,6 +100,8 @@ const selectedServer = ref<any>(null)
 const discovered = ref<any[]>([])
 // 默认选择内置的只读安全工具，并预填合法 JSON，方便首次启动直接测试。
 const invocation = reactive({ code:'rail.fault.query', arguments:'{\n  "benchId": "BENCH-A03"\n}' })
+/** 工具名称与编码属于目录业务数据，仅缺失名称时使用界面文案。 */
+function toolOptionLabel(tool: any) { return `${tool.tool_name || t('Tool')} · ${tool.tool_code}` }
 // 传输与认证选项描述目标 MCP 服务支持的连接方式。
 const serverFields: ResourceField[] = [
   { key:'server_name', label:'Server name' }, { key:'server_code', label:'Server code' },
@@ -128,7 +134,7 @@ async function loadCounts() {
 function refreshActive() { if (tab.value === 'servers') serverManager.value?.load(); if (tab.value === 'tools') toolManager.value?.load(); loadCounts() }
 /** 调用后端健康探测接口，展示延迟，并刷新已持久化的健康元数据。 */
 async function checkHealth(row: any) {
-  try { const result = await api.post(`/api/v1/governance/mcp/servers/${row.server_id}/health`, {}); ElMessage.success(`${result.health} · ${result.latencyMs} ms`); await loadCounts(); serverManager.value?.load() }
+  try { const result = await api.post(`/api/v1/governance/mcp/servers/${row.server_id}/health`, {}); ElMessage.success(translateKey('{health} · {latency} ms', { health: t(result.health), latency: result.latencyMs })); await loadCounts(); serverManager.value?.load() }
   catch (error: any) { ElMessage.error(error.message) }
 }
 /** 向 MCP 服务器请求工具列表，并展示返回的受治理发现元数据。 */
@@ -157,7 +163,7 @@ function schemaChanged() {
 /** 在本地解析参数，再通过后端受治理的工具网关执行调用。 */
 async function invoke() {
   invoking.value = true
-  try { let args: any; try { args = JSON.parse(invocation.arguments) } catch { throw new Error('Arguments must be valid JSON') }; const result = await api.post('/api/v1/governance/tools/invoke', { code:invocation.code, arguments:args }); invocationResult.value = JSON.stringify(result, null, 2) }
+  try { let args: any; try { args = JSON.parse(invocation.arguments) } catch { throw new Error(t('Arguments must be valid JSON')) }; const result = await api.post('/api/v1/governance/tools/invoke', { code:invocation.code, arguments:args }); invocationResult.value = JSON.stringify(result, null, 2) }
   catch (error: any) { invocationResult.value = error.message; ElMessage.error(error.message) } finally { invoking.value = false }
 }
 // 先加载目录；选中工具尚未就绪时 schemaChanged 安全地不执行任何操作。

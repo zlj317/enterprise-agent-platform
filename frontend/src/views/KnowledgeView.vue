@@ -33,7 +33,7 @@
         <!-- 工作流操作展示后端支持的协作式暂停、恢复和取消状态。 -->
         <div v-if="activeTask" class="task-progress mb-18">
           <div class="flex-between">
-            <div><strong>Document processing</strong><div class="muted" style="font-size:11px;margin-top:4px">Task {{ activeTask.task_id }} · {{ activeTask.done_items }}/{{ activeTask.total_items }} complete</div></div>
+            <div><strong>Document processing</strong><div class="muted" style="font-size:11px;margin-top:4px">{{ taskLabel(activeTask) }}</div></div>
             <StatusTag :value="activeTask.state" />
           </div>
           <el-progress :percentage="activeTask.progress" :status="activeTask.state === 'FAILED' ? 'exception' : activeTask.state === 'SUCCESS' ? 'success' : undefined" class="mt-16" />
@@ -67,7 +67,7 @@
               <div class="toolbar"><div class="muted" style="font-size:12px">Up to 200 chunks with vector references</div><el-button :icon="Refresh" @click="loadChunks">Refresh</el-button></div>
               <div v-loading="chunksLoading">
                 <div v-for="chunk in chunks" :key="chunk.chunk_id" class="search-result">
-                  <div class="search-result-head"><strong>{{ chunk.section || 'Document chunk' }}</strong><span class="muted">Page {{ chunk.page_no || '—' }} · {{ chunk.token_count }} tokens</span></div>
+                  <div class="search-result-head"><strong>{{ chunk.section || 'Document chunk' }}</strong><span class="muted">{{ chunkMeta(chunk) }}</span></div>
                   <p>{{ chunk.content }}</p><div class="muted mono" style="font-size:10px;margin-top:8px">{{ chunk.vector_id }}</div>
                 </div>
                 <div v-if="!chunks.length" class="empty-state">No chunks available</div>
@@ -91,7 +91,7 @@
                   <div class="metric-box"><span>Latency</span><strong>{{ retrieval.metrics?.latencyMs }} ms</strong></div>
                 </div>
                 <div v-for="(result, index) in retrieval.results" :key="index" class="search-result">
-                  <div class="search-result-head"><strong>[{{ Number(index) + 1 }}] {{ result.document }}</strong><span class="muted">Page {{ result.page }}</span></div>
+                  <div class="search-result-head"><strong>[{{ Number(index) + 1 }}] {{ result.document }}</strong><span class="muted">{{ translateKey('Page {page}', { page: result.page }) }}</span></div>
                   <p>{{ result.content }}</p>
                   <!-- 评分标签保持目标 API 结构，尽管当前底层仍是词法检索基线。 -->
                   <div class="score-bars"><span>Vector {{ result.vectorScore }}</span><span>BM25 {{ result.bm25Score }}</span><span>Fused {{ result.fusedScore }}</span><span>Rerank {{ result.rerankScore }}</span></div>
@@ -133,12 +133,16 @@
  * 任务进入终态后刷新有数量上限的文档和分块列表。签名预览 URL 按需申请，
  * 并由服务端控制过期时间。
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Collection, Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import { api } from '../api/http'
+import { translateKey } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
 import StatusTag from '../components/StatusTag.vue'
+
+const { t } = useI18n()
 
 // 所选知识库是所有子资源和后台轮询任务的父级作用域。
 const datasets = ref<any[]>([])
@@ -159,8 +163,12 @@ const searching = ref(false)
 const saving = ref(false)
 const datasetEditor = ref(false)
 const tab = ref('documents')
-// 预置铁路领域查询，便于无需额外配置即可演示中英文词法检索。
-const searchQuestion = ref('受电弓升弓前的安全检查')
+// 预置铁路领域查询；用户尚未编辑时随界面语言同步，编辑后则保留输入。
+const defaultQuery = computed(() => t('Pantograph pre-lift safety checks'))
+const searchQuestion = ref(defaultQuery.value)
+watch(defaultQuery, value => {
+  if (['Pantograph pre-lift safety checks', '受电弓升弓前的安全检查'].includes(searchQuestion.value)) searchQuestion.value = value
+})
 const topK = ref(5)
 const rerank = ref(true)
 // 同一时间只允许一个轮询循环；切换知识库或任务终态时清除旧循环。
@@ -176,6 +184,9 @@ function datasetProgress(dataset: any) {
 }
 /** 将字节数格式化为紧凑表格文本；小文件至少显示 1 KB。 */
 function formatBytes(value: any) { const n = Number(value || 0); return n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB` }
+/** 将跨多个 Vue 文本节点的任务与分块信息合并为完整可翻译模板。 */
+function taskLabel(task: any) { return translateKey('Task {id} · {done}/{total} complete', { id: task.task_id, done: task.done_items, total: task.total_items }) }
+function chunkMeta(chunk: any) { return translateKey('Page {page} · {tokens} tokens', { page: chunk.page_no || '—', tokens: chunk.token_count }) }
 /** 将 API 返回的小数评分转换为整数百分比。 */
 function percent(value: any) { return `${Math.round(Number(value || 0) * 100)}%` }
 /** 重新加载数量有上限的知识库列表，并尽可能保留当前选择。 */
@@ -228,7 +239,7 @@ async function uploadFiles(event: Event) {
     const result = await api.upload(`/api/v1/kb/datasets/${selectedDataset.value.dataset_id}/documents`, form)
     activeTask.value = { task_id: result.taskId, state:'RUNNING', progress:0, done_items:0, total_items:result.documents.length }
     startPolling(result.taskId)
-    ElMessage.success(`${result.documents.length} documents queued`)
+    ElMessage.success(translateKey('{count} documents queued', { count: result.documents.length }))
     await loadDocuments()
   } catch (error: any) { ElMessage.error(error.message) } finally { uploading.value = false; input.value = '' }
 }
@@ -256,7 +267,7 @@ async function taskAction(action: string) {
   if (!activeTask.value) return
   try {
     activeTask.value = await api.post(`/api/v1/workflows/${activeTask.value.task_id}/${action}`, {})
-    ElMessage.success(`Task ${action}d`)
+    ElMessage.success(t({ pause: 'Task paused', resume: 'Task resumed', cancel: 'Task cancelled' }[action] || 'Task updated'))
     if (action === 'resume') startPolling(activeTask.value.task_id)
   } catch (error: any) { ElMessage.error(error.message) }
 }
@@ -273,7 +284,7 @@ async function createDataset() {
   try {
     const dataset = await api.post('/api/v1/resources/datasets', { ...datasetForm, vector_collection: `kb_${datasetForm.dataset_code.toLowerCase()}_v1`, version:1, doc_count:0, chunk_count:0 })
     datasetEditor.value = false
-    ElMessage.success('Knowledge base created')
+    ElMessage.success(t('Knowledge base created'))
     await load()
     await selectDataset(dataset)
   } catch (error: any) { ElMessage.error(error.message) } finally { saving.value = false }
@@ -281,7 +292,7 @@ async function createDataset() {
 /** 确认删除知识库，并由后端清理受治理的子资源。 */
 async function deleteDataset() {
   try {
-    await ElMessageBox.confirm('Delete this dataset and all associated documents, chunks, vectors, and cache?', 'Confirm deletion', { type: 'warning' })
+    await ElMessageBox.confirm(t('Delete this dataset and all associated documents, chunks, vectors, and cache?'), t('Confirm deletion'), { type: 'warning' })
     await api.del(`/api/v1/kb/datasets/${selectedDataset.value.dataset_id}`)
     selectedDataset.value = null
     activeTask.value = null

@@ -19,15 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 修订架构要求的生产 OIDC 和 Redis 会话尚未实现。</p>
  */
 @Service
-public class AuthService {
-    /** 用户名密码登录入参，可选租户 ID 或租户编码。 */
-    public record LoginRequest(String username, String password, Long tenantId, String tenantCode) {}
-    /** 演示 SSO 入参；code 不是生产身份提供方的断言。 */
-    public record SsoRequest(Long tenantId, String code, String name) {}
-    /** 不透明 Token、已认证身份和可见租户列表。 */
-    public record LoginResult(String token, AuthUser user, List<Map<String, Object>> tenants) {}
-    /** OAuth 客户端凭据换取的 Token 响应。 */
-    public record OAuthTokenResponse(String accessToken, String tokenType, long expiresIn, AuthUser user) {}
+public class AuthService implements AuthOperations {
 
     /** 查询用户、租户、角色、权限和 OAuth 客户端。 */
     private final JdbcTemplate jdbc;

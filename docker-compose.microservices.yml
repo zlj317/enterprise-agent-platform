@@ -1,0 +1,358 @@
+# 微服务版默认启动 MySQL、全部 Java 服务、前端和 RAG 边车。
+# Redis、MinIO、Nacos、RocketMQ 与可观测性组件通过 middleware profile 按需启动。
+x-java-build: &java-build
+  context: .
+  dockerfile: microservices/docker/Dockerfile
+
+x-java-environment: &java-environment
+  APP_DEMO_MODE: "false"
+  DB_URL: jdbc:mysql://mysql:3306/agent_platform?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+  DB_USERNAME: agent
+  DB_PASSWORD: ${MYSQL_PASSWORD:-local-agent-password}
+  DB_DRIVER: com.mysql.cj.jdbc.Driver
+  INTERNAL_SIGNING_SECRET: ${INTERNAL_SIGNING_SECRET:-microservice-local-demo-secret-change-me-0123456789}
+  PREVIEW_SIGNING_SECRET: ${PREVIEW_SIGNING_SECRET:-railway-demo-preview-secret}
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+  IAM_SERVICE_URL: http://iam-service:9011
+  AGENT_CORE_URL: http://agent-core:9012
+  MCP_BUS_URL: http://mcp-bus:9013
+  RAG_SERVICE_URL: http://rag-service:9014
+  MODEL_GATEWAY_URL: http://model-gateway:9015
+  AUDIT_SECURITY_URL: http://audit-security:9016
+  RESOURCE_QUOTA_URL: http://resource-quota:9017
+  JOB_SCHEDULER_URL: http://job-scheduler:9018
+  RAG_SIDECAR_URL: http://rag-sidecar:8000
+  RAG_SIDECAR_ENABLED: "true"
+  JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:-}
+
+x-java-healthcheck: &java-healthcheck
+  test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${SERVER_PORT}/actuator/health || exit 1"]
+  interval: 15s
+  timeout: 5s
+  retries: 20
+  start_period: 45s
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-local-root-password}
+      MYSQL_DATABASE: agent_platform
+      MYSQL_USER: agent
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-local-agent-password}
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./backend/src/main/resources/db/migration/mysql/V1__init.sql:/docker-entrypoint-initdb.d/01-V1__init.sql:ro
+      - ./backend/src/main/resources/db/migration/mysql/V2__demo_data.sql:/docker-entrypoint-initdb.d/02-V2__demo_data.sql:ro
+      - ./microservices/db/V3__microservice_support.sql:/docker-entrypoint-initdb.d/03-V3__microservice_support.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  iam-service:
+    build:
+      <<: *java-build
+      args:
+        SERVICE: iam-service
+    environment:
+      <<: *java-environment
+      SERVER_PORT: 9011
+    ports:
+      - "9011:9011"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck: *java-healthcheck
+    restart: unless-stopped
+
+  agent-core:
+    build:
+      <<: *java-build
+      args:
+        SERVICE: agent-core
+    environment:
+      <<: *java-environment
+      SERVER_PORT: 9012
+    ports:
+      - "9012:9012"
+    depends_on:
+      iam-service:
+        condition: service_healthy
+    healthcheck: *java-healthcheck
+    restart: unless-stopped
+
+  mcp-bus:
+    build:
+      <<: *java-build
+      args:
+        SERVICE: mcp-bus
+    environment:
+      <<: *java-environment
+      SERVER_PORT: 9013
+    ports:
+      - "9013:9013"
+    depends_on:
+      iam-service:
+        condition: service_healthy
+    healthcheck: *java-healthcheck
+    restart: unless-stopped
+
+  rag-service:
+    build:
+      <<: *java-build
+      args:
+        SERVICE: rag-service
+    environment:
+      <<: *java-environment
+      SERVER_PORT: 9014
+      UPLOAD_DIR: /app/data/uploads
+    ports:
+      - "9014:9014"
+    volumes:
+      - uploads:/app/data/uploads
+    depends_on:
+      iam-service:
+        condition: service_healthy
+      rag-sidecar:
+        condition: service_healthy
+    healthcheck: *java-healthcheck
+    restart: unless-stopped
+
+  model-gateway:
+    build:
+      <<: *java-build
+      args:
+        SERVICE: model-gateway
+    environment:
+      <<: *java-environment
+      SERVER_PORT: 9015
+    ports:
+      - "9015:9015"
+    depends_on:
+      iam-service:
+        condition: service_healthy
+    healthcheck: *java-healthcheck
+    restart: unless-stopped
+
+  audit-security:
+    build:
+      <<: *java-build
+      args:
+        SERVICE: audit-security
+    environment:
+      <<: *java-environment
+      SERVER_PORT: 9016
+      APP_AUDIT_REMOTE_ENABLED: "false"
+    ports:
+      - "9016:9016"
+    depends_on:
+      iam-service:
+        condition: service_healthy
+    healthcheck: *java-healthcheck
+    restart: unless-stopped
+
+  resource-quota:
+    build:
+      <<: *java-build
+      args:
+        SERVICE: resource-quota
+    environment:
+      <<: *java-environment
+      SERVER_PORT: 9017
+    ports:
+      - "9017:9017"
+    depends_on:
+      iam-service:
+        condition: service_healthy
+    healthcheck: *java-healthcheck
+    restart: unless-stopped
+
+  job-scheduler:
+    build:
+      <<: *java-build
+      args:
+        SERVICE: job-scheduler
+    environment:
+      <<: *java-environment
+      SERVER_PORT: 9018
+    ports:
+      - "9018:9018"
+    depends_on:
+      resource-quota:
+        condition: service_healthy
+      audit-security:
+        condition: service_healthy
+    healthcheck: *java-healthcheck
+    restart: unless-stopped
+
+  openapi-gateway:
+    build:
+      <<: *java-build
+      args:
+        SERVICE: openapi-gateway
+    environment:
+      <<: *java-environment
+      SERVER_PORT: 9000
+    ports:
+      - "9000:9000"
+    depends_on:
+      iam-service:
+        condition: service_healthy
+      agent-core:
+        condition: service_healthy
+      mcp-bus:
+        condition: service_healthy
+      rag-service:
+        condition: service_healthy
+      model-gateway:
+        condition: service_healthy
+      audit-security:
+        condition: service_healthy
+      resource-quota:
+        condition: service_healthy
+    healthcheck: *java-healthcheck
+    restart: unless-stopped
+
+  rag-sidecar:
+    build: ./rag-service
+    ports:
+      - "8010:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.microservices
+    ports:
+      - "5173:80"
+    depends_on:
+      openapi-gateway:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # 可选中间件：当前实现保留静态服务发现、数据库 outbox 和本地文件存储基线。
+  redis:
+    image: redis:8.2-alpine
+    profiles: [middleware]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    profiles: [middleware]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-replace-minio-password}
+    command: server /data --console-address ":9001"
+    ports:
+      - "9002:9000"
+      - "9003:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  nacos:
+    image: nacos/nacos-server:v3.3.0
+    profiles: [middleware]
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "true"
+      NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:-replace-with-base64-nacos-token}
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+    volumes:
+      - nacos-data:/home/nacos/data
+    restart: unless-stopped
+
+  rocketmq-nameserver:
+    image: apacherocketmq/rocketmq:5.5.1
+    profiles: [middleware]
+    command: sh mqnamesrv
+    ports:
+      - "9876:9876"
+    restart: unless-stopped
+
+  rocketmq-broker:
+    image: apacherocketmq/rocketmq:5.5.1
+    profiles: [middleware]
+    command: sh mqbroker -n ${ROCKETMQ_BROKER_IP:-127.0.0.1}:10911 -c /etc/rocketmq/broker.conf
+    environment:
+      ROCKETMQ_BROKER_IP: ${ROCKETMQ_BROKER_IP:-127.0.0.1}
+    volumes:
+      - ./microservices/docker/rocketmq-broker.conf:/etc/rocketmq/broker.conf:ro
+      - rocketmq-data:/home/rocketmq/logs
+    depends_on:
+      - rocketmq-nameserver
+    ports:
+      - "10911:10911"
+      - "10909:10909"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [middleware]
+    volumes:
+      - ./microservices/docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - openapi-gateway
+    restart: unless-stopped
+
+  skywalking-oap:
+    image: apache/skywalking-oap-server:11.1.0
+    profiles: [middleware]
+    environment:
+      SW_STORAGE: h2
+    ports:
+      - "11800:11800"
+      - "12800:12800"
+    restart: unless-stopped
+
+  skywalking-ui:
+    image: apache/skywalking-ui:11.1.0
+    profiles: [middleware]
+    environment:
+      SW_OAP_ADDRESS: http://skywalking-oap:12800
+    ports:
+      - "8088:8080"
+    depends_on:
+      - skywalking-oap
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  uploads:
+  redis-data:
+  minio-data:
+  nacos-data:
+  rocketmq-data:
+  prometheus-data:

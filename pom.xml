@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+      根聚合工程只负责统一构建顺序，不参与运行。
+      先构建 platform-common，再构建单体和微服务，避免任何一边继续复制共享源码。
+    -->
+    <groupId>com.railway</groupId>
+    <artifactId>enterprise-agent-platform-build</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+    <name>Enterprise Agent Platform Build</name>
+
+    <modules>
+        <module>platform-common</module>
+        <module>backend</module>
+        <module>microservices</module>
+    </modules>
+</project>

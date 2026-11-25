@@ -1,0 +1,32 @@
+spring:
+  config:
+    import: classpath:microservices-common.yml
+  application:
+    name: iam-service
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./data/microservices/agent_platform;MODE=MySQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=TRUE;DB_CLOSE_DELAY=-1}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+    driver-class-name: ${DB_DRIVER:org.h2.Driver}
+
+server:
+  port: ${SERVER_PORT:9011}
+  address: 0.0.0.0
+
+app:
+  # IAM 暴露认证领域组件，并通过通用资源接口管理本服务拥有的表。
+  features:
+    auth: true
+    resource: true
+  security:
+    public-paths: /api/v1/auth/tenants,/api/v1/auth/login,/api/v1/auth/sso,/api/v1/auth/oauth/token
+  auth:
+    token-ttl-hours: ${TOKEN_TTL_HOURS:12}
+    max-login-attempts: 5
+    lock-minutes: 15
+  # 工具授权审批通过后的默认有效天数，生产环境可按安全策略调整。
+  approval:
+    temporary-grant-days: ${TOOL_GRANT_DAYS:7}
+  preview:
+    secret: ${PREVIEW_SIGNING_SECRET:railway-demo-preview-secret}
+    ttl-seconds: ${PREVIEW_TTL_SECONDS:300}

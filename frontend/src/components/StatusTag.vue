@@ -1,12 +1,15 @@
 <template>
-  <el-tag :type="tagType" effect="light" size="small">{{ label || value }}</el-tag>
+  <el-tag :type="tagType" effect="light" size="small">{{ displayLabel }}</el-tag>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 // 调用方传入原始状态码，也可以额外提供更易读的显示文案。
 const props = defineProps<{ value?: any; label?: string }>()
+const { t } = useI18n()
+const displayLabel = computed(() => t(String(props.label || props.value || '')))
 /** 将后端生命周期或健康状态码映射为统一、精简的 Element Plus 颜色语义。 */
 const tagType = computed(() => {
   const value = String(props.value || '').toUpperCase()

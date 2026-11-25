@@ -37,6 +37,12 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- 两套部署共享同一份响应、异常、安全、JSON 和 JDBC 基础实现。 -->
+        <dependency>
+            <groupId>com.railway</groupId>
+            <artifactId>platform-common</artifactId>
+            <version>1.0.0</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>

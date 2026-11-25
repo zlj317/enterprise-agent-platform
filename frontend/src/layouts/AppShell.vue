@@ -34,6 +34,7 @@
           <div class="page-crumb">Console <span>/</span> <strong>{{ currentTitle }}</strong></div>
         </div>
         <div class="topbar-right">
+          <PreferenceControls />
           <div class="tenant-chip"><el-icon><OfficeBuilding /></el-icon>{{ auth.user?.tenantName || 'Railway tenant' }}</div>
           <!-- 仅查询待审批总数；审计链和环境标签属于演示元数据。 -->
           <el-popover placement="bottom-end" :width="300" trigger="click">
@@ -50,7 +51,7 @@
           </el-popover>
           <el-dropdown trigger="click" @command="handleCommand">
             <div class="user-trigger">
-              <el-avatar :size="34" :style="{ background: 'linear-gradient(135deg,#5b5bd6,#818cf8)' }">
+              <el-avatar :size="34" class="brand-avatar">
                 {{ initials }}
               </el-avatar>
               <div><div class="user-name">{{ auth.user?.displayName || auth.user?.username }}</div><div class="user-role">{{ roleLabel }}</div></div>
@@ -94,9 +95,13 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { ArrowDown, Bell, Cpu, Menu, OfficeBuilding } from '@element-plus/icons-vue'
+import PreferenceControls from '../components/PreferenceControls.vue'
 import { api } from '../api/http'
 import { useAuthStore } from '../stores/auth'
+
+const { t } = useI18n()
 
 // Pinia 提供缓存身份和界面权限辅助方法，路由状态用于驱动当前导航高亮。
 const auth = useAuthStore()
@@ -113,11 +118,11 @@ const initials = computed(() => String(auth.user?.displayName || auth.user?.user
 // 根据演示角色代码生成友好名称，该映射本身不授予任何权限。
 const roleLabel = computed(() => {
   const roles = String(auth.user?.roleCodes || '')
-  if (roles.includes('SUPER_ADMIN')) return 'Platform administrator'
-  if (roles.includes('AUDITOR')) return 'Security auditor'
-  if (roles.includes('TEACHER')) return 'Training instructor'
-  if (roles === 'OAUTH_CLIENT') return 'OAuth client'
-  return 'Platform member'
+  if (roles.includes('SUPER_ADMIN')) return t('Platform administrator')
+  if (roles.includes('AUDITOR')) return t('Security auditor')
+  if (roles.includes('TEACHER')) return t('Training instructor')
+  if (roles === 'OAUTH_CLIENT') return t('OAuth client')
+  return t('Platform member')
 })
 
 // 静态导航注册表集中维护路由、图标和所需权限，便于统一审计与调整。
@@ -148,9 +153,13 @@ const groups = [
 // 隐藏无权限链接并移除空分组；直接访问 URL 时仍由 API 执行授权校验。
 const visibleGroups = computed(() => groups.map(group => ({
   ...group,
-  items: group.items.filter(item => auth.hasPermission(item.permission))
+  title: t(group.title),
+  items: group.items.filter(item => auth.hasPermission(item.permission)).map(item => ({ ...item, label: t(item.label) }))
 })).filter(group => group.items.length))
-const currentTitle = computed(() => groups.flatMap(group => group.items).find(item => item.path === route.path)?.label || 'Overview')
+const currentTitle = computed(() => {
+  const label = groups.flatMap(group => group.items).find(item => item.path === route.path)?.label || 'Overview'
+  return t(label)
+})
 
 /** 执行账户菜单操作；本地退出登录后返回登录页。 */
 function handleCommand(command: string) {
@@ -175,6 +184,7 @@ onMounted(async () => {
 
 <style scoped>
 /* 作用域遮罩样式仅作用于当前组件，避免移动端规则影响子路由页面。 */
-.mobile-backdrop { position: fixed; inset: 0; z-index: 25; background: rgba(17,24,39,.45); backdrop-filter: blur(2px); }
-@media (max-width: 900px) { .sidebar.open { box-shadow: 20px 0 60px rgba(0,0,0,.25); } }
+.mobile-backdrop { position: fixed; inset: 0; z-index: 25; background: var(--overlay); backdrop-filter: blur(2px); }
+.brand-avatar { background: linear-gradient(135deg, var(--primary), var(--accent)); }
+@media (max-width: 900px) { .sidebar.open { box-shadow: 20px 0 60px var(--shadow-strong); } }
 </style>

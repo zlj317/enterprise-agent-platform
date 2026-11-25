@@ -25,7 +25,7 @@
             </div>
             <div class="governance-card">
               <h3 class="section-title">Compliance controls</h3>
-              <div v-for="item in report.compliance || []" :key="item.status" class="health-row"><span>{{ item.status }}</span><el-tag effect="plain" :type="item.status === 'PASSED' ? 'success' : item.status === 'FAILED' ? 'danger' : 'warning'">{{ item.count }}</el-tag></div>
+              <div v-for="item in report.compliance || []" :key="item.status" class="health-row"><span>{{ t(item.status) }}</span><el-tag effect="plain" :type="item.status === 'PASSED' ? 'success' : item.status === 'FAILED' ? 'danger' : 'warning'">{{ item.count }}</el-tag></div>
               <div v-if="!report.compliance?.length" class="empty-state">No compliance controls configured</div>
             </div>
             <!-- 演练结果只演示工作流状态，不能证明真实故障切换能力。 -->
@@ -36,7 +36,7 @@
             </div>
             <div class="governance-card">
               <h3 class="section-title">Usage by model</h3>
-              <div v-for="item in report.usage?.byModel || []" :key="item.model_code" class="health-row"><span>{{ item.model_code }}</span><span class="mono">{{ compact(item.tokens) }} tokens · ${{ number(item.cost).toFixed(4) }}</span></div>
+              <div v-for="item in report.usage?.byModel || []" :key="item.model_code" class="health-row"><span>{{ item.model_code }}</span><span class="mono">{{ translateKey('{count} tokens · ${cost}', { count: compact(item.tokens), cost: number(item.cost).toFixed(4) }) }}</span></div>
             </div>
           </div>
         </el-tab-pane>
@@ -48,7 +48,7 @@
             <div class="toolbar-right"><el-button @click="loadAudit">Search</el-button><el-button :loading="verifying" @click="verifyAudit">Verify chain</el-button><el-button type="primary" :icon="Download" @click="exportAudit">Export CSV</el-button></div>
           </div>
           <!-- 只有显式执行链路校验后才展示结果，不在每次页面加载时自动计算。 -->
-          <div v-if="verification" class="baseline-banner"><el-icon><CircleCheck /></el-icon><strong>Audit chain {{ verification.valid ? 'valid' : 'invalid' }}</strong><span>{{ verification.checked }} records verified</span></div>
+          <div v-if="verification" class="baseline-banner"><el-icon><CircleCheck /></el-icon><strong>{{ translateKey('Audit chain {state}', { state: t(verification.valid ? 'VALID' : 'INVALID') }) }}</strong><span>{{ translateKey('{count} records verified', { count: verification.checked }) }}</span></div>
           <el-table v-loading="auditLoading" :data="auditRows" stripe>
             <el-table-column prop="log_id" label="Log ID" width="170" />
             <el-table-column prop="create_time" label="Time" width="180" />
@@ -138,12 +138,16 @@
  */
 import { onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { CircleCheck, Download, Refresh } from '@element-plus/icons-vue'
 import { api, downloadFile } from '../api/http'
+import { translateKey } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
 import StatusTag from '../components/StatusTag.vue'
 import ResourceManager from '../components/ResourceManager.vue'
 import type { ResourceField } from '../components/ResourceManager.vue'
+
+const { t } = useI18n()
 
 // 顶层与嵌套标签页在切换时按需加载数据。
 const tab = ref('overview')
@@ -183,26 +187,26 @@ async function loadOverview() { overviewLoading.value = true; try { report.value
 /** 提交服务端筛选和分页参数；空用户 ID 会被省略，避免被解释为 ID 0。 */
 async function loadAudit() { auditLoading.value = true; try { const result = await api.get('/api/v1/governance/audit', { ...auditFilters, userId:auditFilters.userId || undefined }); auditRows.value = result.records || []; auditTotal.value = result.total || 0 } catch (error: any) { ElMessage.error(error.message) } finally { auditLoading.value = false } }
 /** 请求后端重新计算全部审计记录哈希及相邻链接关系。 */
-async function verifyAudit() { verifying.value = true; try { verification.value = await api.get('/api/v1/governance/audit/verify'); ElMessage.success(verification.value.valid ? 'Audit chain is valid' : 'Audit chain verification failed') } catch (error: any) { ElMessage.error(error.message) } finally { verifying.value = false } }
+async function verifyAudit() { verifying.value = true; try { verification.value = await api.get('/api/v1/governance/audit/verify'); ElMessage.success(t(verification.value.valid ? 'Audit chain is valid' : 'Audit chain verification failed')) } catch (error: any) { ElMessage.error(error.message) } finally { verifying.value = false } }
 /** 通过共享二进制响应辅助方法下载已授权的审计导出文件。 */
 async function exportAudit() { try { await downloadFile('/api/v1/governance/audit/export', 'audit-log.csv') } catch (error: any) { ElMessage.error(error.message) } }
 /** 要求填写审批意见，并以受治理状态流转提交通过或拒绝。 */
 async function decide(row: any, action: string) {
-  try { const result = await ElMessageBox.prompt('Add a review comment.', `${action} approval`, { inputPlaceholder:'Review comment' }); await api.post(`/api/v1/governance/approvals/${row.approval_id}/decision`, { action, comment:result }); ElMessage.success('Approval processed') }
+  try { const result = await ElMessageBox.prompt(t('Add a review comment.'), translateKey('{action} approval', { action: t(action) }), { inputPlaceholder:t('Review comment') }); await api.post(`/api/v1/governance/approvals/${row.approval_id}/decision`, { action, comment:result }); ElMessage.success(t('Approval processed')) }
   catch (error: any) { if (error !== 'cancel') ElMessage.error(error.message) }
 }
 /** 加载近三十天用量和当前配额，然后更新可视化圆环。 */
 async function loadUsage() { try { usage.value = await api.get('/api/v1/governance/usage', { days:30 }); quota.value = usage.value.quota || {}; updateQuotaPercent() } catch (error: any) { ElMessage.error(error.message) } }
 /** 根据所选周期的持久化用量事实生成月度账单分组。 */
-async function generateBills() { billing.value = true; try { const result = await api.post('/api/v1/governance/bills/generate', { month:billMonth.value }); ElMessage.success(`${result.generated} bill groups generated`) } catch (error: any) { ElMessage.error(error.message) } finally { billing.value = false } }
+async function generateBills() { billing.value = true; try { const result = await api.post('/api/v1/governance/bills/generate', { month:billMonth.value }); ElMessage.success(translateKey('{count} bill groups generated', { count: result.generated })) } catch (error: any) { ElMessage.error(error.message) } finally { billing.value = false } }
 /** 使用示例内容评估已填写规则，并展示原始决策结果。 */
 async function testRisk() { riskTesting.value = true; try { riskResult.value = await api.post('/api/v1/governance/risk-rules/test', { ...riskTest }) } catch (error: any) { ElMessage.error(error.message) } finally { riskTesting.value = false } }
 /** 立即执行已配置的留存策略，并报告受影响记录数量。 */
-async function runLifecycle() { lifecycleRunning.value = true; try { const result = await api.post('/api/v1/governance/lifecycle/run', {}); ElMessage.success(`${result.affected} records affected by ${result.policies} policies`) } catch (error: any) { ElMessage.error(error.message) } finally { lifecycleRunning.value = false } }
+async function runLifecycle() { lifecycleRunning.value = true; try { const result = await api.post('/api/v1/governance/lifecycle/run', {}); ElMessage.success(translateKey('{count} records affected by {policies} policies', { count: result.affected, policies: result.policies })) } catch (error: any) { ElMessage.error(error.message) } finally { lifecycleRunning.value = false } }
 /** 触发基线灾备模拟，并展示其记录结果。 */
-async function runDrill(row: any) { try { const result = await api.post(`/api/v1/governance/dr/${row.plan_id}/drill`, {}); ElMessage.success(`Recovery drill ${result.drill_result}`) } catch (error: any) { ElMessage.error(error.message) } }
+async function runDrill(row: any) { try { const result = await api.post(`/api/v1/governance/dr/${row.plan_id}/drill`, {}); ElMessage.success(translateKey('Recovery drill {result}', { result: t(result.drill_result) })) } catch (error: any) { ElMessage.error(error.message) } }
 /** 请求后端向配置的 Webhook URL 发送带签名的测试请求。 */
-async function testWebhook(row: any) { try { const result = await api.post(`/api/v1/governance/webhooks/${row.webhook_id}/test`, {}); ElMessage[result.success ? 'success' : 'error'](`Webhook test HTTP ${result.status}`) } catch (error: any) { ElMessage.error(error.message) } }
+async function testWebhook(row: any) { try { const result = await api.post(`/api/v1/governance/webhooks/${row.webhook_id}/test`, {}); ElMessage[result.success ? 'success' : 'error'](translateKey('Webhook test HTTP {status}', { status: result.status })) } catch (error: any) { ElMessage.error(error.message) } }
 // 概览、审计或用量标签激活时，自动刷新对应数据。
 watch(tab, loadCurrent)
 // 下方声明式配置驱动 ResourceManager 的表单、列和密钥处理。

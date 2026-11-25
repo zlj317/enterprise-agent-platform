@@ -19,8 +19,8 @@ spring:
   servlet:
     multipart:
       # 与 KnowledgeService 的限制一致：单文件最大 200MB，单次批量上传最大 2GB。
-      max-file-size: 200MB
-      max-request-size: 2GB
+      max-file-size: ${KNOWLEDGE_MAX_FILE_MB:200}MB
+      max-request-size: ${KNOWLEDGE_MAX_BATCH_MB:2048}MB
   sql:
     init:
       mode: always
@@ -48,6 +48,14 @@ management:
       show-details: when-authorized
 
 app:
+  # 单体版启用完整领域能力；共享模块按这些开关注册对应 Controller 和 Service。
+  features:
+    auth: true
+    agent: true
+    knowledge: true
+    model: true
+    risk: true
+    resource: true
   # 基础默认值按生产安全设置；下方演示环境配置会刻意启用演示行为。
   demo-mode: ${APP_DEMO_MODE:false}
   # 当前基线使用本地文件系统；生产对象存储和 MinIO 集成尚未实现。
@@ -57,16 +65,72 @@ app:
   preview:
     # 非演示模式下，KnowledgeController 会拒绝空密钥、已知默认密钥和过短密钥。
     secret: ${PREVIEW_SIGNING_SECRET:}
+    # 签名预览链接短期有效，最长一小时；生产环境应通过密钥管理注入独立密钥。
+    ttl-seconds: ${PREVIEW_TTL_SECONDS:300}
   auth:
     token-ttl-hours: 12
     max-login-attempts: 5
     lock-minutes: 15
   runtime:
     # 硬性边界防止 Agent 工具循环、Token 消耗和阻塞线程数量无限制增长。
-    max-iterations: 6
-    token-budget: 8000
-    timeout-ms: 60000
-    tool-timeout-ms: 10000
+    max-iterations: ${AGENT_MAX_ITERATIONS:6}
+    token-budget: ${AGENT_TOKEN_BUDGET:8000}
+    timeout-ms: ${AGENT_TIMEOUT_MS:60000}
+    tool-timeout-ms: ${AGENT_TOOL_TIMEOUT_MS:10000}
+  knowledge:
+    # 上传、调试检索、重排序和运行时引用均设有独立上限，避免单请求占用无界资源。
+    max-batch-files: ${KNOWLEDGE_MAX_BATCH_FILES:500}
+    max-batch-mb: ${KNOWLEDGE_MAX_BATCH_MB:2048}
+    max-file-mb: ${KNOWLEDGE_MAX_FILE_MB:200}
+    max-debug-top-k: ${KNOWLEDGE_MAX_DEBUG_TOP_K:20}
+    max-rerank-candidates: ${KNOWLEDGE_MAX_RERANK_CANDIDATES:80}
+    max-runtime-citations: ${KNOWLEDGE_MAX_RUNTIME_CITATIONS:10}
+    context-candidate-limit: ${KNOWLEDGE_CONTEXT_CANDIDATE_LIMIT:100}
+    context-result-limit: ${KNOWLEDGE_CONTEXT_RESULT_LIMIT:5}
+    citation-snippet-length: ${KNOWLEDGE_CITATION_SNIPPET_LENGTH:400}
+  tool:
+    # 工具调用使用有界重试和进程内熔断；调大重试数会同步增加下游负载。
+    max-attempts: ${TOOL_MAX_ATTEMPTS:3}
+    retry-base-ms: ${TOOL_RETRY_BASE_MS:100}
+    retry-max-ms: ${TOOL_RETRY_MAX_MS:5000}
+    circuit-failure-threshold: ${TOOL_CIRCUIT_FAILURE_THRESHOLD:3}
+  governance:
+    # 治理查询、导出和时间窗口限制用于保护数据库、内存和审计保留策略。
+    audit-max-page-size: ${GOVERNANCE_AUDIT_MAX_PAGE_SIZE:500}
+    audit-export-max-rows: ${GOVERNANCE_AUDIT_EXPORT_MAX_ROWS:50000}
+    usage-max-days: ${GOVERNANCE_USAGE_MAX_DAYS:90}
+    report-usage-days: ${GOVERNANCE_REPORT_USAGE_DAYS:30}
+    temporary-grant-days: ${GOVERNANCE_TEMPORARY_GRANT_DAYS:7}
+  evaluation:
+    # 基线评测策略可随回归门槛调整；权重会自动归一化，评分项限制在 [0,1]。
+    max-cases: ${EVALUATION_MAX_CASES:200}
+    pass-score-threshold: ${EVALUATION_PASS_SCORE_THRESHOLD:0.65}
+    tool-accuracy-threshold: ${EVALUATION_TOOL_ACCURACY_THRESHOLD:0.5}
+    rule-weight: ${EVALUATION_RULE_WEIGHT:0.55}
+    judge-weight: ${EVALUATION_JUDGE_WEIGHT:0.45}
+    safety-bonus: ${EVALUATION_SAFETY_BONUS:0.08}
+    empty-expected-score: ${EVALUATION_EMPTY_EXPECTED_SCORE:0.5}
+    failure-reason-max-length: ${EVALUATION_FAILURE_REASON_MAX_LENGTH:500}
+  dashboard:
+    # 仪表盘趋势图展示天数；修改后无需调整 Java 代码。
+    trend-days: 7
+  agent:
+    # 单条 SSE 连接最长存活时间；超时后仍可通过运行记录查询结果。
+    stream-timeout-ms: 65000
+  permission:
+    # 角色权限判定缓存；角色变更时服务端会主动失效。
+    cache-minutes: 5
+  http:
+    # 所有出站 HTTP 客户端共用的连接超时，单位为毫秒。
+    connect-timeout-ms: 3000
+    # 模型供应商请求超时；长文本生成可按部署环境调大。
+    model-request-timeout-ms: 30000
+    # MCP 工具健康检查超时。
+    tool-health-timeout-ms: 3000
+    # RAG 侧车请求超时。
+    rag-request-timeout-ms: 15000
+    # Webhook 测试请求超时。
+    webhook-request-timeout-ms: 5000
   rag:
     # 边车重排序为可选项；调用失败时 KnowledgeService 会回退到本地排序。
     sidecar-enabled: ${RAG_SIDECAR_ENABLED:false}

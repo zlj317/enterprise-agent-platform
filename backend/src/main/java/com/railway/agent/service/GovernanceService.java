@@ -4,6 +4,7 @@ import com.railway.agent.common.*;
 import com.railway.agent.security.AuditService;
 import com.railway.agent.security.AuthUser;
 import com.railway.agent.security.PermissionService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
@@ -44,11 +45,30 @@ public class GovernanceService {
     /** 序列化出站 Webhook JSON。 */
     private final ObjectMapper objectMapper;
     /** 较短连接超时防止管理测试因不可达主机而一直挂起。 */
-    private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    private final HttpClient httpClient;
+    /** Webhook 测试请求超时。 */
+    private final Duration webhookTimeout;
+    /** 审计分页允许的最大页大小。 */
+    private final int auditMaxPageSize;
+    /** 单次审计 CSV 导出的最大行数。 */
+    private final int auditExportMaxRows;
+    /** 用量查询允许的最大天数。 */
+    private final int usageMaxDays;
+    /** 治理报表默认汇总的用量天数。 */
+    private final int reportUsageDays;
+    /** 工具临时授权默认有效天数。 */
+    private final long temporaryGrantDays;
 
-    /** 注入所有治理协作者；门面不重复实现领域策略。 */
+    /** 注入所有治理协作者和可配置业务边界；门面不重复实现领域策略。 */
     public GovernanceService(JdbcTemplate jdbc, PermissionService permissions, AuditService audit, QuotaService quota,
-                             ModelGatewayService modelGateway, ToolService tools, RiskService risk, ObjectMapper objectMapper) {
+                             ModelGatewayService modelGateway, ToolService tools, RiskService risk, ObjectMapper objectMapper,
+                             @Value("${app.http.connect-timeout-ms:2000}") int connectTimeoutMs,
+                             @Value("${app.http.webhook-request-timeout-ms:5000}") long webhookTimeoutMs,
+                             @Value("${app.governance.audit-max-page-size:500}") int auditMaxPageSize,
+                             @Value("${app.governance.audit-export-max-rows:50000}") int auditExportMaxRows,
+                             @Value("${app.governance.usage-max-days:90}") int usageMaxDays,
+                             @Value("${app.governance.report-usage-days:30}") int reportUsageDays,
+                             @Value("${app.governance.temporary-grant-days:7}") long temporaryGrantDays) {
         this.jdbc = jdbc;
         this.permissions = permissions;
         this.audit = audit;
@@ -57,6 +77,14 @@ public class GovernanceService {
         this.tools = tools;
         this.risk = risk;
         this.objectMapper = objectMapper;
+        this.webhookTimeout = Duration.ofMillis(Math.max(1, webhookTimeoutMs));
+        this.auditMaxPageSize = Math.max(1, auditMaxPageSize);
+        this.auditExportMaxRows = Math.max(1, auditExportMaxRows);
+        this.usageMaxDays = Math.max(1, usageMaxDays);
+        this.reportUsageDays = Math.max(1, reportUsageDays);
+        this.temporaryGrantDays = Math.max(1, temporaryGrantDays);
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(Math.max(1, connectTimeoutMs))).build();
     }
 
     /** 批准或拒绝一条待处理申请，并将临时工具授权实体化。 */
@@ -90,7 +118,7 @@ public class GovernanceService {
                     INSERT INTO sys_tool_grant(grant_id,tenant_id,user_id,tool_code,grant_type,start_time,expire_time,
                     approval_id,status,create_time,update_time,create_by,del_flag) VALUES(?,?,?,?,'TEMP',?,?,?,1,?,?,?,0)
                     """, grantId, user.tenantId(), approval.get("applicant_id"), approval.get("target_id"), now,
-                    now.plusDays(7), approvalId, now, now, user.userId());
+                    now.plusDays(temporaryGrantDays), approvalId, now, now, user.userId());
         }
         audit.record(user, "APPROVAL_" + normalized, "APPROVAL", String.valueOf(approvalId), Map.of("comment", comment == null ? "" : comment));
         return jdbc.queryForMap("SELECT * FROM sys_approval WHERE approval_id=? AND tenant_id=?", approvalId, user.tenantId());
@@ -99,7 +127,7 @@ public class GovernanceService {
     /** 返回经过过滤、租户隔离且页大小有界的审计分页。 */
     public PageResult<Map<String, Object>> auditPage(AuthUser user, String action, Long userId, String resourceType, int page, int size) {
         permissions.require(user, "audit:log:query");
-        int safeSize = Math.min(Math.max(size, 1), 500);
+        int safeSize = Math.min(Math.max(size, 1), auditMaxPageSize);
         int safePage = Math.max(page, 1);
         StringBuilder where = new StringBuilder("tenant_id=? AND del_flag=0");
         List<Object> params = new ArrayList<>();
@@ -134,8 +162,8 @@ public class GovernanceService {
     /** 按 RFC 风格 CSV 引号规则导出最多五万条审计记录，并记录导出操作。 */
     public String auditCsv(AuthUser user) {
         permissions.require(user, "audit:log:export");
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM agt_audit_log WHERE tenant_id=? AND del_flag=0 ORDER BY create_time,log_id LIMIT 50000",
-                user.tenantId());
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM agt_audit_log WHERE tenant_id=? AND del_flag=0 ORDER BY create_time,log_id LIMIT ?",
+                user.tenantId(), auditExportMaxRows);
         StringBuilder csv = new StringBuilder("log_id,user_id,action,resource_type,resource_id,source,ip,create_time,prev_hash,cur_hash\r\n");
         for (Map<String, Object> row : rows) {
             csv.append(csv(row.get("log_id"))).append(',').append(csv(row.get("user_id"))).append(',')
@@ -163,7 +191,7 @@ public class GovernanceService {
     /** 按天、模型和应用汇总最多九十天的 Token 用量。 */
     public Map<String, Object> usage(AuthUser user, int days) {
         permissions.require(user, "usage:view");
-        int safeDays = Math.max(1, Math.min(days, 90));
+        int safeDays = Math.max(1, Math.min(days, usageMaxDays));
         List<Map<String, Object>> daily = jdbc.queryForList("""
                 SELECT stat_date,SUM(prompt_tokens) prompt_tokens,SUM(completion_tokens) completion_tokens,SUM(cost_amount) cost
                 FROM agt_token_usage WHERE tenant_id=? AND del_flag=0 AND stat_date>=?
@@ -263,7 +291,7 @@ public class GovernanceService {
                 // 示例 URL 按模拟成功处理，避免演示数据触发真实外部调用。
                 String body = objectMapper.writeValueAsString(Map.of("event", "webhook.test", "tenantId", user.tenantId(), "timestamp", LocalDateTime.now().toString()));
                 HttpRequest request = HttpRequest.newBuilder(URI.create(String.valueOf(webhook.get("url"))))
-                        .timeout(Duration.ofSeconds(5)).header("Content-Type", "application/json")
+                        .timeout(webhookTimeout).header("Content-Type", "application/json")
                         .header("X-Webhook-Secret", String.valueOf(webhook.get("secret")))
                         .POST(HttpRequest.BodyPublishers.ofString(body)).build();
                 HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
@@ -294,7 +322,7 @@ public class GovernanceService {
                 """, user.tenantId(), user.tenantId(), user.tenantId(), user.tenantId(), user.tenantId(), user.tenantId());
         List<Map<String, Object>> compliance = jdbc.queryForList("SELECT status,COUNT(*) count FROM sys_compliance_item WHERE tenant_id=? AND del_flag=0 GROUP BY status", user.tenantId());
         List<Map<String, Object>> dr = jdbc.queryForList("SELECT status,drill_result,COUNT(*) count FROM sys_dr_plan WHERE tenant_id=? AND del_flag=0 GROUP BY status,drill_result", user.tenantId());
-        return Map.of("counts", counts, "compliance", compliance, "disasterRecovery", dr, "usage", usage(user, 30));
+        return Map.of("counts", counts, "compliance", compliance, "disasterRecovery", dr, "usage", usage(user, reportUsageDays));
     }
 
     /** 通过 Agent 执行使用的同一网关运行模型连通性提示。 */

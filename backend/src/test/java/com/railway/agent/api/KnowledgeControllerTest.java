@@ -12,11 +12,11 @@ class KnowledgeControllerTest {
     @Test
     void rejectsWeakPreviewSecretsOutsideDemoMode() {
         // 密钥校验有意发生在端点使用前，因此依赖可以传 null。
-        assertThatThrownBy(() -> new KnowledgeController(null, null, null, null, null, "short", false))
+        assertThatThrownBy(() -> new KnowledgeController(null, null, null, null, null, "short", 300, false))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("PREVIEW_SIGNING_SECRET");
         assertThatThrownBy(() -> new KnowledgeController(null, null, null, null, null,
-                "railway-demo-preview-secret", false))
+                "railway-demo-preview-secret", 300, false))
                 .isInstanceOf(IllegalStateException.class);
     }
 
@@ -24,8 +24,8 @@ class KnowledgeControllerTest {
     @Test
     void acceptsTheDocumentedDemoSecretOnlyInDemoMode() {
         assertThatCode(() -> new KnowledgeController(null, null, null, null, null,
-                "railway-demo-preview-secret", true)).doesNotThrowAnyException();
+                "railway-demo-preview-secret", 300, true)).doesNotThrowAnyException();
         assertThatCode(() -> new KnowledgeController(null, null, null, null, null,
-                "a-production-secret-with-at-least-32-characters", false)).doesNotThrowAnyException();
+                "a-production-secret-with-at-least-32-characters", 300, false)).doesNotThrowAnyException();
     }
 }

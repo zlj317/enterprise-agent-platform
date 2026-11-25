@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: rag-service
+  config:
+    import: classpath:microservices-common.yml
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./data/microservices/agent_platform;MODE=MySQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=TRUE;DB_CLOSE_DELAY=-1}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+    driver-class-name: ${DB_DRIVER:org.h2.Driver}
+server:
+  port: ${SERVER_PORT:9014}
+  address: 0.0.0.0
+app:
+  # RAG 服务启用知识库解析、检索、任务控制和本领域资源 CRUD。
+  features:
+    knowledge: true
+    resource: true
+  security:
+    public-paths: /api/v1/files/*/content
+  preview:
+    secret: ${PREVIEW_SIGNING_SECRET:railway-demo-preview-secret}
+    ttl-seconds: ${PREVIEW_TTL_SECONDS:300}
+  upload-dir: ${UPLOAD_DIR:./data/microservices/uploads}
+  knowledge:
+    # 与共享 KnowledgeService 的上传、检索、重排序和引用上限保持一致。
+    max-batch-files: ${KNOWLEDGE_MAX_BATCH_FILES:500}
+    max-batch-mb: ${KNOWLEDGE_MAX_BATCH_MB:2048}
+    max-file-mb: ${KNOWLEDGE_MAX_FILE_MB:200}
+    max-debug-top-k: ${KNOWLEDGE_MAX_DEBUG_TOP_K:20}
+    max-rerank-candidates: ${KNOWLEDGE_MAX_RERANK_CANDIDATES:80}
+    max-runtime-citations: ${KNOWLEDGE_MAX_RUNTIME_CITATIONS:10}
+    context-candidate-limit: ${KNOWLEDGE_CONTEXT_CANDIDATE_LIMIT:100}
+    context-result-limit: ${KNOWLEDGE_CONTEXT_RESULT_LIMIT:5}
+    citation-snippet-length: ${KNOWLEDGE_CITATION_SNIPPET_LENGTH:400}
+  rag:
+    sidecar-enabled: ${RAG_SIDECAR_ENABLED:false}
+    sidecar-url: ${RAG_SIDECAR_URL:http://127.0.0.1:8010}

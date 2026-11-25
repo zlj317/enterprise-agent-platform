@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: microservices
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - openapi-gateway:9000
+          - iam-service:9011
+          - agent-core:9012
+          - mcp-bus:9013
+          - rag-service:9014
+          - model-gateway:9015
+          - audit-security:9016
+          - resource-quota:9017
+          - job-scheduler:9018

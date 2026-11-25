@@ -8,9 +8,9 @@
     <!-- 摘要卡片来自下方有数量上限的列表，不是全平台聚合统计。 -->
     <div class="stats-grid">
       <div class="stat-card"><div class="stat-label">Total applications</div><div class="stat-value">{{ apps.length }}</div><div class="stat-foot">Across this tenant</div></div>
-      <div class="stat-card" style="--stat-color:#16a34a"><div class="stat-label">Published</div><div class="stat-value">{{ published }}</div><div class="stat-foot">Available to users</div></div>
-      <div class="stat-card" style="--stat-color:#d97706"><div class="stat-label">Drafts</div><div class="stat-value">{{ apps.length - published }}</div><div class="stat-foot">Awaiting publication</div></div>
-      <div class="stat-card" style="--stat-color:#0ea5e9"><div class="stat-label">Tool bindings</div><div class="stat-value">{{ toolBindings }}</div><div class="stat-foot">Enabled app-tool links</div></div>
+      <div class="stat-card" style="--stat-color:var(--success)"><div class="stat-label">Published</div><div class="stat-value">{{ published }}</div><div class="stat-foot">Available to users</div></div>
+      <div class="stat-card" style="--stat-color:var(--warning)"><div class="stat-label">Drafts</div><div class="stat-value">{{ apps.length - published }}</div><div class="stat-foot">Awaiting publication</div></div>
+      <div class="stat-card" style="--stat-color:var(--info)"><div class="stat-label">Tool bindings</div><div class="stat-value">{{ toolBindings }}</div><div class="stat-foot">Enabled app-tool links</div></div>
     </div>
 
     <el-card class="table-card">
@@ -18,7 +18,7 @@
       <!-- 搜索仅在已加载的应用页内执行。 -->
       <el-table :data="filteredApps" stripe>
         <el-table-column label="Application" min-width="240">
-          <template #default="{ row }"><div class="flex gap-12" style="align-items:center"><el-avatar :size="38" :style="{ background: 'linear-gradient(135deg,#eeeeff,#c7d2fe)', color: '#4444b8' }"><el-icon><Grid /></el-icon></el-avatar><div><strong>{{ row.app_name }}</strong><div class="muted mono">{{ row.app_code }}</div></div></div></template>
+          <template #default="{ row }"><div class="flex gap-12" style="align-items:center"><el-avatar :size="38" class="app-avatar"><el-icon><Grid /></el-icon></el-avatar><div><strong>{{ row.app_name }}</strong><div class="muted mono">{{ row.app_code }}</div></div></div></template>
         </el-table-column>
         <el-table-column prop="app_type" label="Type" width="130" />
         <el-table-column label="Model" width="170"><template #default="{ row }">{{ modelName(row.model_config_id) }}</template></el-table-column>
@@ -38,7 +38,7 @@
     </el-card>
 
     <!-- 编辑只修改草稿；发布是独立且受治理的操作。 -->
-    <el-drawer v-model="editorVisible" :title="editing ? 'Edit application' : 'New application'" size="560px">
+    <el-drawer v-model="editorVisible" :title="editing ? t('Edit application') : t('New application')" size="560px">
       <el-form label-position="top" :model="form">
         <div class="form-grid">
           <el-form-item label="Application name"><el-input v-model="form.app_name" /></el-form-item>
@@ -59,7 +59,7 @@
     </el-drawer>
 
     <!-- 版本列表来自 publish() 创建的不可变快照。 -->
-    <el-drawer v-model="versionsVisible" :title="`${selectedApp?.app_name || ''} · versions`" size="620px">
+    <el-drawer v-model="versionsVisible" :title="translateKey('{app} · versions', { app: selectedApp?.app_name || '' })" size="620px">
       <el-table :data="versions" stripe>
         <el-table-column prop="version_no" label="Version" width="100" />
         <el-table-column prop="change_note" label="Change note" min-width="220" />
@@ -79,10 +79,14 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Grid, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { api } from '../api/http'
+import { translateKey } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
 import StatusTag from '../components/StatusTag.vue'
+
+const { t } = useI18n()
 
 // 路由仅用于打开对话页；所有数据变更都通过 API 封装提交。
 const router = useRouter()
@@ -107,7 +111,7 @@ const toolBindings = computed(() => bindings.value.filter(item => item.enabled =
 const filteredApps = computed(() => apps.value.filter(app => `${app.app_name} ${app.app_code}`.toLowerCase().includes(keyword.value.toLowerCase())))
 /** 模型 ID 按字符串解析，避免标签匹配时丢失精度。 */
 function modelName(id: any) {
-  return models.value.find(model => String(model.model_id) === String(id))?.model_name || `Model ${id || '—'}`
+  return models.value.find(model => String(model.model_id) === String(id))?.model_name || translateKey('Model {id}', { id: id || '—' })
 }
 
 /** 各依赖目录请求互不依赖，因此并发加载以减少等待时间。 */
@@ -140,7 +144,7 @@ async function save() {
   try {
     if (editing.value) await api.put(`/api/v1/resources/apps/${selectedApp.value.app_id}`, { ...form })
     else await api.post('/api/v1/resources/apps', { ...form })
-    ElMessage.success('Application saved')
+    ElMessage.success(t('Application saved'))
     editorVisible.value = false
     await load()
   } catch (error: any) { ElMessage.error(error.message) } finally { saving.value = false }
@@ -148,9 +152,9 @@ async function save() {
 /** 收集变更说明，并请求服务端为当前草稿创建快照并发布。 */
 async function publish(row: any) {
   try {
-    const { value } = await ElMessageBox.prompt('Add a change note for this publication.', 'Publish application', { inputPlaceholder: 'Release note' })
-    await api.post(`/api/v1/agent/apps/${row.app_id}/publish`, { changeNote: value || 'Published from console' })
-    ElMessage.success('Application published')
+    const { value } = await ElMessageBox.prompt(t('Add a change note for this publication.'), t('Publish application'), { inputPlaceholder: t('Release note') })
+    await api.post(`/api/v1/agent/apps/${row.app_id}/publish`, { changeNote: value || t('Published from console') })
+    ElMessage.success(t('Application published'))
     await load()
   } catch (error: any) { if (error !== 'cancel') ElMessage.error(error.message) }
 }
@@ -164,12 +168,16 @@ async function openVersions(row: any) {
 /** 确认回滚；服务端校验快照归属并恢复草稿。 */
 async function rollback(version: any) {
   try {
-    await ElMessageBox.confirm(`Rollback to ${version.version_no}?`, 'Confirm rollback', { type: 'warning' })
+    await ElMessageBox.confirm(translateKey('Rollback to {version}?', { version: version.version_no }), t('Confirm rollback'), { type: 'warning' })
     await api.post(`/api/v1/agent/apps/${selectedApp.value.app_id}/rollback/${version.version_id}`, {})
-    ElMessage.success('Application rolled back')
+    ElMessage.success(t('Application rolled back'))
     await load()
   } catch (error: any) { if (error !== 'cancel') ElMessage.error(error.message) }
 }
 // 首次加载同时填充表格、模型选择器和工具绑定计数。
 onMounted(load)
 </script>
+
+<style scoped>
+.app-avatar { color: var(--primary-dark); background: linear-gradient(135deg, var(--primary-soft), var(--primary-border)); }
+</style>

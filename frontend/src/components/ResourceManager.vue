@@ -9,13 +9,13 @@
         <!-- load() 只获取有上限的演示数据页，因此搜索刻意在浏览器本地执行。 -->
         <div class="toolbar">
           <div class="toolbar-left">
-            <el-input v-model="keyword" class="search-input" clearable placeholder="Search records" :prefix-icon="Search" @keyup.enter="load" />
-            <el-button :loading="loading" @click="load">Refresh</el-button>
+            <el-input v-model="keyword" class="search-input" clearable :placeholder="t('Search records')" :prefix-icon="Search" @keyup.enter="load" />
+            <el-button :loading="loading" @click="load">{{ t('Refresh') }}</el-button>
           </div>
           <!-- 父页面可在此插入资源专属的批量操作或导出按钮。 -->
           <div class="toolbar-right">
             <slot name="toolbar-actions" />
-            <el-button v-if="creatable" type="primary" :icon="Plus" @click="openCreate">New record</el-button>
+            <el-button v-if="creatable" type="primary" :icon="Plus" @click="openCreate">{{ t('New record') }}</el-button>
           </div>
         </div>
       </div>
@@ -27,11 +27,11 @@
           </template>
         </el-table-column>
         <!-- 宽表横向滚动时将行操作固定在右侧，避免常用按钮离开可视区域。 -->
-        <el-table-column v-if="editable || deletable || $slots.actions" label="Actions" width="190" fixed="right">
+        <el-table-column v-if="editable || deletable || $slots.actions" :label="t('Actions')" width="190" fixed="right">
           <template #default="{ row }">
             <slot name="actions" :row="row" />
-            <el-button v-if="editable" link type="primary" @click="openEdit(row)">Edit</el-button>
-            <el-button v-if="deletable" link type="danger" @click="remove(row)">Delete</el-button>
+            <el-button v-if="editable" link type="primary" @click="openEdit(row)">{{ t('Edit') }}</el-button>
+            <el-button v-if="deletable" link type="danger" @click="remove(row)">{{ t('Delete') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -45,34 +45,34 @@
       同一个抽屉同时处理新建和编辑。显式字段配置生成易用表单；未配置字段时
       退回原始 JSON 编辑器，使新增资源无需先修改前端组件。
     -->
-    <el-drawer v-model="drawerVisible" :title="editing ? 'Edit record' : 'New record'" size="520px">
+    <el-drawer v-model="drawerVisible" :title="editing ? t('Edit record') : t('New record')" size="520px">
       <el-form label-position="top" :model="form">
         <template v-if="fields.length">
           <div class="form-grid">
             <!-- 文本域、JSON 等宽控件独占一行，紧凑控件与其他字段并排显示。 -->
-            <el-form-item v-for="field in fields" :key="field.key" :label="field.label" :class="{ 'span-2': ['textarea','json','password'].includes(field.type || 'text') }">
-              <el-select v-if="field.type === 'select'" v-model="form[field.key]" clearable style="width: 100%" :placeholder="field.placeholder">
-                <el-option v-for="option in field.options || []" :key="String(option.value)" :label="option.label" :value="option.value" />
+            <el-form-item v-for="field in fields" :key="field.key" :label="t(field.label)" :class="{ 'span-2': ['textarea','json','password'].includes(field.type || 'text') }">
+              <el-select v-if="field.type === 'select'" v-model="form[field.key]" clearable style="width: 100%" :placeholder="field.placeholder ? t(field.placeholder) : undefined">
+                <el-option v-for="option in field.options || []" :key="String(option.value)" :label="t(option.label)" :value="option.value" />
               </el-select>
               <el-switch v-else-if="field.type === 'switch'" v-model="form[field.key]" :active-value="1" :inactive-value="0" />
               <!-- 普通数值可使用数字步进器；64 位 ID 不走 Number 转换以避免精度丢失。 -->
               <el-input-number v-else-if="field.type === 'number' && !isIdField(field)" v-model="form[field.key]" :min="field.min" :max="field.max" :step="field.step || 1" style="width: 100%" />
               <!-- Snowflake ID 始终以文本编辑，避免 JavaScript Number 丢失 64 位整数精度。 -->
-              <el-input v-else-if="isIdField(field)" v-model="form[field.key]" inputmode="numeric" :placeholder="field.placeholder || 'Enter a numeric ID'" />
-              <el-input v-else-if="field.type === 'textarea'" v-model="form[field.key]" type="textarea" :rows="5" :placeholder="field.placeholder" />
+              <el-input v-else-if="isIdField(field)" v-model="form[field.key]" inputmode="numeric" :placeholder="field.placeholder ? t(field.placeholder) : t('Enter a numeric ID')" />
+              <el-input v-else-if="field.type === 'textarea'" v-model="form[field.key]" type="textarea" :rows="5" :placeholder="field.placeholder ? t(field.placeholder) : undefined" />
               <el-input v-else-if="field.type === 'json'" v-model="form[field.key]" type="textarea" :rows="7" class="mono" placeholder='{"key":"value"}' />
-              <el-input v-else v-model="form[field.key]" :type="field.type === 'password' ? 'password' : 'text'" :placeholder="field.placeholder" :show-password="field.type === 'password'" />
+              <el-input v-else v-model="form[field.key]" :type="field.type === 'password' ? 'password' : 'text'" :placeholder="field.placeholder ? t(field.placeholder) : undefined" :show-password="field.type === 'password'" />
             </el-form-item>
           </div>
         </template>
         <!-- 未配置字段的资源使用 JSON 编辑器，避免静默遗漏新表字段。 -->
-        <el-form-item v-else label="Record JSON">
+        <el-form-item v-else :label="t('Record JSON')">
           <el-input v-model="jsonForm" type="textarea" :rows="16" class="mono" placeholder='{"field":"value"}' />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="drawerVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="saving" @click="save">Save record</el-button>
+        <el-button @click="drawerVisible = false">{{ t('Cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="save">{{ t('Save record') }}</el-button>
       </template>
     </el-drawer>
   </div>
@@ -87,8 +87,12 @@
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Plus, Search } from '@element-plus/icons-vue'
 import { api } from '../api/http'
+import { translateText } from '../i18n'
+
+const { t } = useI18n()
 
 /** 描述一个可编辑字段以及用于渲染该字段的输入控件。 */
 export interface ResourceField {
@@ -168,10 +172,12 @@ function isIdField(field: ResourceField) {
 function formatCell(value: any) {
   // null 与空值统一显示占位符，保持表格视觉一致。
   if (value === null || value === undefined || value === '') return '—'
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  if (typeof value === 'boolean') return value ? t('Yes') : t('No')
   if (Array.isArray(value)) return value.join(', ')
   if (typeof value === 'object') return JSON.stringify(value)
-  return String(value)
+  const text = String(value)
+  // 只翻译状态、枚举和短标签，避免把用户录入的业务正文当作界面文案。
+  return /^[A-Z][A-Z0-9_ -]*$/.test(text) || ['Yes', 'No'].includes(text) ? translateText(text) : text
 }
 
 // 将整行序列化后搜索，使演示小数据集中的嵌套对象也能被匹配。
@@ -184,11 +190,11 @@ const filteredRecords = computed(() => {
 const pagedRecords = computed(() => filteredRecords.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 // 优先使用显式列配置；否则从首条响应记录推断六个不含敏感信息的列。
 const displayColumns = computed<ResourceColumn[]>(() => {
-  if (props.columns.length) return props.columns
+  if (props.columns.length) return props.columns.map(column => ({ ...column, label: t(column.label) }))
   const keys = Object.keys(records.value[0] || {})
     .filter(key => !['tenant_id','del_flag','create_by','update_time', ...sensitiveKeys].includes(key))
     .slice(0, 6)
-  return keys.map(key => ({ prop: key, label: key.replaceAll('_', ' '), minWidth: 140 }))
+  return keys.map(key => ({ prop: key, label: t(key.replaceAll('_', ' ')), minWidth: 140 }))
 })
 
 /**
@@ -274,7 +280,7 @@ async function save() {
     }
     if (editing.value) await api.put(`/api/v1/resources/${props.resource}/${currentId.value}`, payload)
     else await api.post(`/api/v1/resources/${props.resource}`, payload)
-    ElMessage.success('Record saved')
+    ElMessage.success(t('Record saved'))
     drawerVisible.value = false
     await load()
   } catch (error: any) {
@@ -287,9 +293,9 @@ async function save() {
 /** 确认后调用 API 执行可恢复的软删除，并刷新表格。 */
 async function remove(row: any) {
   try {
-    await ElMessageBox.confirm('Delete this record? This action performs a soft delete.', 'Confirm delete', { type: 'warning' })
+    await ElMessageBox.confirm(t('Delete this record? This action performs a soft delete.'), t('Confirm delete'), { type: 'warning' })
     await api.del(`/api/v1/resources/${props.resource}/${row[props.idKey]}`)
-    ElMessage.success('Record deleted')
+    ElMessage.success(t('Record deleted'))
     await load()
   } catch (error: any) {
     if (error !== 'cancel' && error?.message) ElMessage.error(error.message)

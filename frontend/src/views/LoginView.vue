@@ -7,7 +7,7 @@
         Railway Agent Platform
       </div>
       <div>
-        <h1 class="login-headline">Enterprise intelligence for <em>railway training.</em></h1>
+        <h1 class="login-headline">{{ t('Enterprise intelligence for') }} <em>{{ t('railway training.') }}</em></h1>
         <p class="login-copy">Build, govern, and operate domain-specific Agents with secure RAG, MCP tools, model routing, evaluations, and complete auditability.</p>
       </div>
       <div class="login-features">
@@ -18,6 +18,7 @@
     </section>
 
     <section class="login-panel">
+      <div class="login-preferences"><PreferenceControls /></div>
       <div class="login-card">
         <h2>Welcome back</h2>
         <p>Sign in to the railway enterprise Agent console.</p>
@@ -60,11 +61,15 @@
 
 <script setup lang="ts">
 /** 密码与演示 SSO 登录入口，认证结果统一写入共享认证状态仓库。 */
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CircleCheck, Lock, User } from '@element-plus/icons-vue'
+import { useI18n } from 'vue-i18n'
+import PreferenceControls from '../components/PreferenceControls.vue'
 import { useAuthStore } from '../stores/auth'
+
+const { t } = useI18n()
 
 // 状态仓库持久化服务端返回的不透明 Token；仅登录成功后才执行路由跳转。
 const auth = useAuthStore()
@@ -73,10 +78,10 @@ const router = useRouter()
 const loading = ref(false)
 // 默认填入内置演示租户和账户，便于首次启动直接体验。
 const form = reactive({ tenantId: 1001, username: 'admin', password: 'Admin@123' })
-const rules = {
-  username: [{ required: true, message: 'Username is required', trigger: 'blur' }],
-  password: [{ required: true, message: 'Password is required', trigger: 'blur' }]
-}
+const rules = computed(() => ({
+  username: [{ required: true, message: t('Username is required'), trigger: 'blur' }],
+  password: [{ required: true, message: t('Password is required'), trigger: 'blur' }]
+}))
 // 演示身份覆盖管理员、教师、学员和只读审计员角色。
 const accounts = [
   { label: 'Administrator', username: 'admin', password: 'Admin@123' },
@@ -95,7 +100,7 @@ async function submit() {
   loading.value = true
   try {
     await auth.login({ ...form })
-    ElMessage.success('Signed in successfully')
+    ElMessage.success(t('Signed in successfully'))
     router.push('/dashboard')
   } catch (error: any) {
     ElMessage.error(error.message)

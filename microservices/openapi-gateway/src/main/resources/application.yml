@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: openapi-gateway
+  config:
+    import: classpath:microservices-common.yml
+  cloud:
+    discovery:
+      enabled: false
+    gateway:
+      discovery:
+        locator:
+          enabled: false
+      httpclient:
+        connect-timeout: ${GATEWAY_CONNECT_TIMEOUT_MS:5000}
+        response-timeout: ${GATEWAY_RESPONSE_TIMEOUT_MS:300s}
+server:
+  port: ${SERVER_PORT:9000}
+  address: 0.0.0.0
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+
+app:
+  gateway:
+    # 网关调用 IAM 校验会话的独立超时，避免认证服务抖动时无限等待。
+    iam-timeout-ms: ${GATEWAY_IAM_TIMEOUT_MS:10000}

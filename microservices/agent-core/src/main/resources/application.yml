@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: agent-core
+  config:
+    import: classpath:microservices-common.yml
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./data/microservices/agent_platform;MODE=MySQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=TRUE;DB_CLOSE_DELAY=-1}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+    driver-class-name: ${DB_DRIVER:org.h2.Driver}
+server:
+  port: ${SERVER_PORT:9012}
+  address: 0.0.0.0
+app:
+  # Agent Core 启用共享 Agent HTTP 适配器、运行时、评测和本领域资源 CRUD。
+  features:
+    agent: true
+    resource: true
+  runtime:
+    max-iterations: ${AGENT_MAX_ITERATIONS:6}
+    token-budget: ${AGENT_TOKEN_BUDGET:8000}
+    timeout-ms: ${AGENT_TIMEOUT_MS:60000}
+  agent:
+    # SSE 连接超时后客户端仍可通过运行记录读取最终结果。
+    stream-timeout-ms: ${AGENT_STREAM_TIMEOUT_MS:65000}
+  evaluation:
+    # 与单体版保持相同默认评测门槛；权重会自动归一化。
+    max-cases: ${EVALUATION_MAX_CASES:200}
+    pass-score-threshold: ${EVALUATION_PASS_SCORE_THRESHOLD:0.65}
+    tool-accuracy-threshold: ${EVALUATION_TOOL_ACCURACY_THRESHOLD:0.5}
+    rule-weight: ${EVALUATION_RULE_WEIGHT:0.55}
+    judge-weight: ${EVALUATION_JUDGE_WEIGHT:0.45}
+    safety-bonus: ${EVALUATION_SAFETY_BONUS:0.08}
+    empty-expected-score: ${EVALUATION_EMPTY_EXPECTED_SCORE:0.5}
+    failure-reason-max-length: ${EVALUATION_FAILURE_REASON_MAX_LENGTH:500}

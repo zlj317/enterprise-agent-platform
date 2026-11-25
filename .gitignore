@@ -11,12 +11,21 @@ venv/
 
 # Runtime data
 backend/data/uploads/
+data/
+.runtime/
 *.log
 
 # Local environment
 .env
 .env.*
 !.env.example
+!.env.microservices.example
 .DS_Store
 .idea/
 .vscode/
+
+# Java / Maven target
+target/
+*.jar
+*.war
+*.ear

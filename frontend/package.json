@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "vue-tsc --noEmit && vite build",
+    "verify:i18n": "node scripts/verify-frontend.mjs",
+    "build": "pnpm verify:i18n && vue-tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
@@ -15,6 +16,7 @@
     "markdown-it": "^14.1.0",
     "pinia": "^2.3.0",
     "vue": "^3.5.13",
+    "vue-i18n": "^11.1.0",
     "vue-router": "^4.5.0"
   },
   "devDependencies": {

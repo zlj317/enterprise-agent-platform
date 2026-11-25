@@ -33,12 +33,15 @@
 <script setup lang="ts">
 /** 配置通用管理增删改查组件的静态资源目录。 */
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Search } from '@element-plus/icons-vue'
 import PageHeader from '../components/PageHeader.vue'
 import StatusTag from '../components/StatusTag.vue'
 import ResourceManager from '../components/ResourceManager.vue'
 
+const { t } = useI18n()
 const keyword = ref('')
+const selectedKey = ref('tenants')
 // 为仅提供简单名称字段的资源保留兼容性的备用字段结构。
 const commonFields = [{ key:'name', label:'Name' }]
 // 这里仅定义界面元数据；实际的表名和字段白名单由后端 ResourceController 管理。
@@ -100,10 +103,28 @@ const groups = [
     { key:'risk-hits', label:'Risk hits', idKey:'hit_id', description:'Safety enforcement events.', readOnly:true }
   ]}
 ]
-// 本地目录搜索同时匹配显示名称和稳定资源键，并移除没有匹配项的分组。
-const filteredGroups = computed(() => groups.map(group => ({ ...group, items:group.items.filter(item => `${item.label} ${item.key}`.toLowerCase().includes(keyword.value.toLowerCase())) })).filter(group => group.items.length))
-// 默认选中第一个身份组织资源，便于立即进入管理界面。
-const selected = ref<any>(groups[0].items[0])
+// 目录元数据随语言重新计算，字段与选项标签也同步切换。
+const localizedGroups = computed(() => groups.map(group => ({
+  name: t(group.name),
+  items: group.items.map(item => ({
+    ...item,
+    label: t(item.label),
+    description: t(item.description),
+    searchText: `${item.label} ${item.description}`.toLowerCase(),
+    fields: item.fields?.map(field => ({ ...field, label: t(field.label), options: field.options?.map(option => ({ ...option, label: t(option.label) })) })),
+    columns: item.columns?.map(column => ({ ...column, label: t(column.label) }))
+  }))
+})))
+// 本地目录搜索同时匹配当前语言、英文原文和稳定资源键，并移除空分组。
+const filteredGroups = computed(() => {
+  const query = keyword.value.trim().toLowerCase()
+  return localizedGroups.value.map(group => ({
+    ...group,
+    items: group.items.filter(item => `${item.label} ${item.description} ${item.searchText} ${item.key}`.toLowerCase().includes(query))
+  })).filter(group => group.items.length)
+})
+// 按稳定资源键保留当前选择，语言切换不会重置表单或重新挂载管理器。
+const selected = computed(() => localizedGroups.value.flatMap(group => group.items).find(item => item.key === selectedKey.value) || localizedGroups.value[0].items[0])
 /** 切换当前资源注册项；带资源键的 ResourceManager 会自动重新挂载。 */
-function select(item: any) { selected.value = item }
+function select(item: any) { selectedKey.value = item.key }
 </script>

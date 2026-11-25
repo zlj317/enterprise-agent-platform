@@ -13,18 +13,18 @@
 
     <div class="stats-grid">
       <div class="stat-card"><div class="stat-label">Active memories</div><div class="stat-value">{{ summary.total || 0 }}</div><div class="stat-foot">For the signed-in user</div></div>
-      <div v-for="item in summary.byType || []" :key="item.memory_type" class="stat-card" style="--stat-color:#0ea5e9"><div class="stat-label">{{ item.memory_type }}</div><div class="stat-value">{{ item.count }}</div><div class="stat-foot">Persisted knowledge</div></div>
+      <div v-for="item in summary.byType || []" :key="item.memory_type" class="stat-card" style="--stat-color:var(--info)"><div class="stat-label">{{ item.memory_type }}</div><div class="stat-value">{{ item.count }}</div><div class="stat-foot">Persisted knowledge</div></div>
     </div>
 
     <div class="memory-layout">
       <el-card class="tabs-card memory-search-card">
         <!-- 界面文案描述目标能力；当前召回仍是按应用和用户隔离的词法检索。 -->
         <div class="flex-between"><div><h3 style="margin:0">Semantic recall test</h3><span class="muted" style="font-size:12px">Check which memories are selected for a question.</span></div><el-icon :size="24"><Search /></el-icon></div>
-        <el-input v-model="searchQuery" type="textarea" :rows="3" class="mt-16" placeholder="例如：我常用的台架和排查偏好是什么？" @keyup.ctrl.enter="search" />
+        <el-input v-model="searchQuery" type="textarea" :rows="3" class="mt-16" :placeholder="t('e.g., Which benches and troubleshooting preferences do I usually use?')" @keyup.ctrl.enter="search" />
         <div class="flex-between mt-16"><el-select v-model="appFilter" clearable placeholder="All applications" style="width:200px"><el-option v-for="app in apps" :key="app.app_id" :label="app.app_name" :value="app.app_id" /></el-select><el-button type="primary" :loading="searching" @click="search">Test recall</el-button></div>
         <div v-if="searchResults.length" class="mt-16">
           <div v-for="result in searchResults" :key="result.memory_id" class="memory-result">
-            <div class="flex-between"><StatusTag :value="result.memory_type" /><span class="muted">Score {{ percent(result.score) }}</span></div>
+            <div class="flex-between"><StatusTag :value="result.memory_type" /><span class="muted">{{ translateKey('Score {score}', { score: percent(result.score) }) }}</span></div>
             <p>{{ result.content }}</p>
           </div>
         </div>
@@ -40,7 +40,7 @@
           <el-table-column prop="memory_type" label="Type" width="130"><template #default="{ row }"><StatusTag :value="row.memory_type" /></template></el-table-column>
           <el-table-column prop="content" label="Memory" min-width="330" show-overflow-tooltip />
           <!-- 重要度以 0 到 1 的小数存储，并转换为百分比展示。 -->
-          <el-table-column label="Importance" width="150"><template #default="{ row }"><el-progress :percentage="Math.round(row.importance * 100)" :stroke-width="6" :color="row.importance > 0.8 ? '#5b5bd6' : '#0ea5e9'" /></template></el-table-column>
+          <el-table-column label="Importance" width="150"><template #default="{ row }"><el-progress :percentage="Math.round(row.importance * 100)" :stroke-width="6" :color="row.importance > 0.8 ? 'var(--primary)' : 'var(--info)'" /></template></el-table-column>
           <el-table-column prop="hit_count" label="Hits" width="80" />
           <el-table-column prop="last_hit_time" label="Last recalled" width="170" />
           <el-table-column label="Actions" width="90"><template #default="{ row }"><el-button v-if="canManage" link type="danger" @click="remove(row)">Delete</el-button></template></el-table-column>
@@ -65,13 +65,17 @@
 
 <script setup lang="ts">
 /** 记忆目录、词法召回演练和受权限控制的增删改查界面。 */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { api } from '../api/http'
+import { translateKey } from '../i18n'
 import { useAuthStore } from '../stores/auth'
 import PageHeader from '../components/PageHeader.vue'
 import StatusTag from '../components/StatusTag.vue'
+
+const { t } = useI18n()
 
 // 缓存权限只控制按钮显隐；每次数据变更仍由 API 执行授权。
 const auth = useAuthStore()
@@ -79,8 +83,12 @@ const apps = ref<any[]>([])
 const memories = ref<any[]>([])
 const summary = ref<any>({ total:0, byType:[] })
 const searchResults = ref<any[]>([])
-// 预置查询用于演示铁路领域中的偏好和事实记忆召回。
-const searchQuery = ref('我常用的台架和排查偏好是什么？')
+// 预置查询用于演示记忆召回；未编辑时随界面语言同步。
+const defaultQuery = computed(() => t('Which benches and troubleshooting preferences do I usually use?'))
+const searchQuery = ref(defaultQuery.value)
+watch(defaultQuery, value => {
+  if (['Which benches and troubleshooting preferences do I usually use?', '我常用的台架和排查偏好是什么？'].includes(searchQuery.value)) searchQuery.value = value
+})
 const appFilter = ref<any>()
 const typeFilter = ref('')
 const keyword = ref('')
@@ -135,7 +143,7 @@ async function save() {
   try {
     if (editing.value) await api.put(`/api/v1/memory/${selectedMemoryId.value}`, { appId:form.appId, type:form.type, content:form.content, importance:form.importance })
     else await api.post('/api/v1/memory', { ...form })
-    ElMessage.success(editing.value ? 'Memory updated' : 'Memory created')
+    ElMessage.success(editing.value ? t('Memory updated') : t('Memory created'))
     editorVisible.value = false
     await load()
   }
@@ -143,12 +151,12 @@ async function save() {
 }
 /** 确认删除单条记忆；用户取消时不显示错误提示。 */
 async function remove(row: any) {
-  try { await ElMessageBox.confirm('Delete this memory?', 'Confirm deletion', { type:'warning' }); await api.del(`/api/v1/memory/${row.memory_id}`); await load() }
+  try { await ElMessageBox.confirm(t('Delete this memory?'), t('Confirm deletion'), { type:'warning' }); await api.del(`/api/v1/memory/${row.memory_id}`); await load() }
   catch (error: any) { if (error !== 'cancel') ElMessage.error(error.message) }
 }
 /** 仅清空当前登录用户在所选应用范围内的启用记忆。 */
 async function clearMemories() {
-  try { await ElMessageBox.confirm('Clear your active memories for the selected application scope?', 'Confirm clear', { type:'warning' }); const result = await api.del('/api/v1/memory', { appId:appFilter.value } as any); ElMessage.success(`${result.cleared} memories cleared`); await load() }
+  try { await ElMessageBox.confirm(t('Clear your active memories for the selected application scope?'), t('Confirm clear'), { type:'warning' }); const result = await api.del('/api/v1/memory', { appId:appFilter.value } as any); ElMessage.success(translateKey('{count} memories cleared', { count: result.cleared })); await load() }
   catch (error: any) { if (error !== 'cancel') ElMessage.error(error.message) }
 }
 // 页面挂载时加载应用、摘要和首屏记忆列表。

@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: audit-security
+  config:
+    import: classpath:microservices-common.yml
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./data/microservices/agent_platform;MODE=MySQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=TRUE;DB_CLOSE_DELAY=-1}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+    driver-class-name: ${DB_DRIVER:org.h2.Driver}
+server:
+  port: ${SERVER_PORT:9016}
+  address: 0.0.0.0
+app:
+  # 审计安全服务启用共享风控规则组件和本领域资源 CRUD。
+  features:
+    risk: true
+    resource: true
+  audit:
+    remote-enabled: false
+    # 单次审计导出上限，避免大数据量时占用无界内存。
+    export-max-rows: ${AUDIT_EXPORT_MAX_ROWS:50000}

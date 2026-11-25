@@ -1,7 +1,10 @@
 # 仅用于本地演示的拓扑：H2 数据保存在内存中，此处不部署生产中间件。
 services:
   backend:
-    build: ./backend
+    # 构建上下文需要包含独立共享模块 platform-common。
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     environment:
       # 演示配置选择内置的 H2 结构和数据，并允许使用文档中说明的预览签名密钥。
       SPRING_PROFILES_ACTIVE: demo

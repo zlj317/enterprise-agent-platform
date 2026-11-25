@@ -55,6 +55,16 @@ public class ToolService {
     private final HttpClient httpClient;
     /** 选择本地确定性输出，而不是真实 MCP 调用。 */
     private final boolean demoMode;
+    /** 健康检查请求超时。 */
+    private final Duration healthTimeout;
+    /** 单次工具调用最大尝试次数，包含首次调用。 */
+    private final int maxAttempts;
+    /** 指数退避的基准毫秒数。 */
+    private final long retryBaseMs;
+    /** 单次重试等待上限，防止配置错误导致调用线程长期休眠。 */
+    private final long retryMaxMs;
+    /** 连续失败多少次后打开熔断器。 */
+    private final int circuitFailureThreshold;
     /** 进程内幂等缓存；尚无 TTL 或跨实例协调。 */
     private final Map<String, Object> idempotency = new ConcurrentHashMap<>();
     /** 以租户和工具代码为键的进程内 QPS 窗口。 */
@@ -64,12 +74,24 @@ public class ToolService {
 
     /** 注入持久化、授权、JSON 支持和演示模式配置。 */
     public ToolService(JdbcTemplate jdbc, PermissionService permissions, ObjectMapper objectMapper,
-                       @Value("${app.demo-mode:true}") boolean demoMode) {
+                       @Value("${app.demo-mode:true}") boolean demoMode,
+                       @Value("${app.http.connect-timeout-ms:2000}") int connectTimeoutMs,
+                       @Value("${app.http.tool-health-timeout-ms:3000}") long healthTimeoutMs,
+                       @Value("${app.tool.max-attempts:3}") int maxAttempts,
+                       @Value("${app.tool.retry-base-ms:100}") long retryBaseMs,
+                       @Value("${app.tool.retry-max-ms:5000}") long retryMaxMs,
+                       @Value("${app.tool.circuit-failure-threshold:3}") int circuitFailureThreshold) {
         this.jdbc = jdbc;
         this.permissions = permissions;
         this.objectMapper = objectMapper;
         this.demoMode = demoMode;
-        this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+        this.healthTimeout = Duration.ofMillis(Math.max(1, healthTimeoutMs));
+        this.maxAttempts = Math.max(1, maxAttempts);
+        this.retryBaseMs = Math.max(1, retryBaseMs);
+        this.retryMaxMs = Math.max(this.retryBaseMs, retryMaxMs);
+        this.circuitFailureThreshold = Math.max(1, circuitFailureThreshold);
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(Math.max(1, connectTimeoutMs))).build();
     }
 
     /** 调用和管理操作共用的租户级工具查询。 */
@@ -111,8 +133,8 @@ public class ToolService {
         long started = System.currentTimeMillis();
         int retries = 0;
         RuntimeException lastError = null;
-        // 最多三次尝试：客户端错误立即停止，服务端/网络错误才重试。
-        for (int attempt = 0; attempt < 3; attempt++) {
+        // 尝试次数由部署配置控制；客户端错误立即停止，服务端/网络错误才重试。
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
             try {
                 Object output = executeHttp(tool, args, user, runId);
                 long cost = System.currentTimeMillis() - started;
@@ -133,9 +155,13 @@ public class ToolService {
                 lastError = new ApiException(502, "Tool invocation failed");
             }
             retries++;
+            // 最后一次失败后不再休眠，直接进入统一的失败审计和熔断流程。
+            if (attempt + 1 >= maxAttempts) {
+                break;
+            }
             try {
-                // 指数退避：先 200ms，再 400ms；三次尝试循环中保持有界。
-                Thread.sleep(100L * (1L << Math.min(retries, 2)));
+                // 指数退避按配置逐次倍增，并在乘法前收敛到上限以避免 long 溢出。
+                Thread.sleep(retryDelayMs(retries));
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
                 break;
@@ -148,6 +174,15 @@ public class ToolService {
         throw new ApiException(503, "Tool temporarily unavailable. Please try again later.");
     }
 
+    /** 计算第 retryNumber 次重试前的等待时间，始终不超过配置上限。 */
+    private long retryDelayMs(int retryNumber) {
+        long delay = retryBaseMs;
+        for (int attempt = 0; attempt < retryNumber && delay < retryMaxMs; attempt++) {
+            delay = delay > retryMaxMs / 2 ? retryMaxMs : delay * 2;
+        }
+        return Math.min(delay, retryMaxMs);
+    }
+
     /** 探测一个 MCP 服务，持久化健康状态并返回耗时/模式元数据。 */
     public Map<String, Object> health(long serverId, long tenantId) {
         Map<String, Object> server = jdbc.queryForMap("SELECT * FROM agt_mcp_server WHERE server_id=? AND tenant_id=? AND del_flag=0", serverId, tenantId);
@@ -157,7 +192,7 @@ public class ToolService {
             try {
                 // 基线健康探测使用普通 GET；生产环境可能需要认证的 MCP initialize。
                 HttpRequest request = HttpRequest.newBuilder(URI.create(String.valueOf(server.get("endpoint_url"))))
-                        .timeout(Duration.ofSeconds(3)).header("Accept", "application/json").GET().build();
+                        .timeout(healthTimeout).header("Accept", "application/json").GET().build();
                 HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
                 health = response.statusCode() < 500 ? "HEALTHY" : "UNHEALTHY";
             } catch (Exception ex) {
@@ -284,7 +319,7 @@ public class ToolService {
         jdbc.update("UPDATE agt_tool SET fail_count=fail_count+1 WHERE tool_id=?", tool.get("tool_id"));
         String key = String.valueOf(tool.get("tool_code"));
         Circuit circuit = circuits.compute(key, (k, old) -> new Circuit(old == null ? 1 : old.failures() + 1, System.currentTimeMillis()));
-        if (circuit.failures() >= 3) {
+        if (circuit.failures() >= circuitFailureThreshold) {
             // 当前基线没有半开探测，必须由管理员恢复工具。
             jdbc.update("UPDATE agt_tool SET circuit_state='OPEN',health_status='UNHEALTHY',status='OFFLINE' WHERE tool_id=?", tool.get("tool_id"));
         }

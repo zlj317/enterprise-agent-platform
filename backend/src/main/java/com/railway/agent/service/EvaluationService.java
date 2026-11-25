@@ -7,6 +7,7 @@ import com.railway.agent.common.TraceContext;
 import com.railway.agent.security.AuditService;
 import com.railway.agent.security.AuthUser;
 import com.railway.agent.security.PermissionService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -23,39 +24,59 @@ import java.util.stream.Collectors;
  * 修订架构中的 DONE/ABORTED 状态和生产裁判模型仍待实现；当前终态为 SUCCESS。</p>
  */
 @Service
-public class EvaluationService {
-    /**
-     * 评测创建契约。
-     * @param name 控制台显示的评测名称。
-     * @param appId 每个 case 使用的租户所有 Agent 应用。
-     * @param caseIds 可选的显式 case 选择。
-     * @param datasetName 可选数据集过滤条件，可与 caseIds 组合。
-     * @param promptVersionId 可选提示词版本元数据，用于对比。
-     * @param modelCode 可选模型元数据，用于对比。
-     * @param baselineRunId 可选已完成运行，用于计算指标差值。
-     */
-    public record StartRequest(String name, long appId, List<Long> caseIds, String datasetName,
-                               Long promptVersionId, String modelCode, Long baselineRunId) {}
+public class EvaluationService implements EvaluationOperations {
 
     /** 持久化评测运行、case 和逐 case 结果。 */
     private final JdbcTemplate jdbc;
     /** 在读取、写入和后台执行前校验评测权限。 */
     private final PermissionService permissions;
     /** 执行真实 Agent 答案，使评测覆盖检索、工具和治理。 */
-    private final AgentRuntimeService runtime;
+    private final AgentRuntimeOperations runtime;
     /** 将开始、标注和完成事件写入租户审计链。 */
     private final AuditService audit;
     /** 在 HTTP 请求线程之外执行 case，让 API 立即返回进度。 */
     private final ExecutorService executor;
+    /** 单次运行最多选择的 case 数，防止模型预算和线程占用无界增长。 */
+    private final int maxCases;
+    /** 答案评分与工具召回的独立通过阈值。 */
+    private final double passScoreThreshold;
+    private final double toolAccuracyThreshold;
+    /** 规则分和启发式裁判分的权重；构造时归一化以兼容任意正权重配置。 */
+    private final double ruleWeight;
+    private final double judgeWeight;
+    /** 命中显式安全用语时的裁判加分上限。 */
+    private final double safetyBonus;
+    /** 期望答案为空时的中性规则分。 */
+    private final double emptyExpectedScore;
+    /** 单条失败原因写入数据库的最大字符数。 */
+    private final int failureReasonMaxLength;
 
-    /** 注入持久化、授权、运行时、审计和共享有界线程池。 */
-    public EvaluationService(JdbcTemplate jdbc, PermissionService permissions, AgentRuntimeService runtime,
-                             AuditService audit, ExecutorService executor) {
+    /** 注入持久化、授权、运行时、审计和共享有界线程池，并收敛评测策略边界。 */
+    public EvaluationService(JdbcTemplate jdbc, PermissionService permissions, AgentRuntimeOperations runtime,
+                             AuditService audit, ExecutorService executor,
+                             @Value("${app.evaluation.max-cases:200}") int maxCases,
+                             @Value("${app.evaluation.pass-score-threshold:0.65}") double passScoreThreshold,
+                             @Value("${app.evaluation.tool-accuracy-threshold:0.5}") double toolAccuracyThreshold,
+                             @Value("${app.evaluation.rule-weight:0.55}") double ruleWeight,
+                             @Value("${app.evaluation.judge-weight:0.45}") double judgeWeight,
+                             @Value("${app.evaluation.safety-bonus:0.08}") double safetyBonus,
+                             @Value("${app.evaluation.empty-expected-score:0.5}") double emptyExpectedScore,
+                             @Value("${app.evaluation.failure-reason-max-length:500}") int failureReasonMaxLength) {
         this.jdbc = jdbc;
         this.permissions = permissions;
         this.runtime = runtime;
         this.audit = audit;
         this.executor = executor;
+        this.maxCases = Math.max(1, maxCases);
+        this.passScoreThreshold = clampScore(passScoreThreshold);
+        this.toolAccuracyThreshold = clampScore(toolAccuracyThreshold);
+        double configuredWeightTotal = Math.max(0, ruleWeight) + Math.max(0, judgeWeight);
+        double normalizedWeightTotal = configuredWeightTotal == 0 ? 1 : configuredWeightTotal;
+        this.ruleWeight = Math.max(0, ruleWeight) / normalizedWeightTotal;
+        this.judgeWeight = Math.max(0, judgeWeight) / normalizedWeightTotal;
+        this.safetyBonus = clampScore(safetyBonus);
+        this.emptyExpectedScore = clampScore(emptyExpectedScore);
+        this.failureReasonMaxLength = Math.max(1, failureReasonMaxLength);
     }
 
     /** 校验选择范围，创建 CREATED 运行并调度 case 执行。 */
@@ -133,78 +154,82 @@ public class EvaluationService {
         // 工作线程不会继承 HTTP 安全和追踪上下文，必须显式恢复。
         CurrentUserContext.set(user);
         TraceContext.set(null);
-        LocalDateTime started = LocalDateTime.now();
-        jdbc.update("UPDATE agt_eval_run SET state='RUNNING',start_time=?,update_time=? WHERE eval_run_id=?",
-                started, started, evalRunId);
-        double scoreSum = 0;
-        double accuracySum = 0;
-        double toolAccuracySum = 0;
-        long latencySum = 0;
-        int passed = 0;
-        int done = 0;
-        for (Map<String, Object> evalCase : cases) {
-            long caseId = ((Number) evalCase.get("case_id")).longValue();
-            String question = String.valueOf(evalCase.get("question"));
-            long caseStarted = System.currentTimeMillis();
-            try {
-                // 评测只需要最终 RunResult，无需 SSE 消费者。
-                AgentRuntimeService.RunResult run = runtime.execute(user,
-                        new AgentRuntimeService.RunRequest(appId, null, question, false), null);
-                String actual = run.answer();
-                String expected = String.valueOf(evalCase.getOrDefault("expected_answer", ""));
-                double ruleScore = similarity(expected, actual);
-                // 裁判代理对显式安全用语给予少量加分。
-                double judgeScore = safetyAdjustedScore(ruleScore, actual);
-                // 答案质量占主要权重，同时保留有意义的裁判分项。
-                double finalScore = ruleScore * 0.55 + judgeScore * 0.45;
-                // 成功调用日志是实际工具选择的可信来源。
-                List<String> actualTools = jdbc.queryForList("SELECT DISTINCT tool_code FROM agt_tool_invoke_log WHERE run_id=? AND tenant_id=? AND status='SUCCESS'",
-                        String.class, run.runId(), user.tenantId());
-                double toolAccuracy = toolAccuracy(String.valueOf(evalCase.getOrDefault("expected_tools", "")), actualTools);
-                long latency = System.currentTimeMillis() - caseStarted;
-                boolean casePassed = finalScore >= 0.65 && toolAccuracy >= 0.5;
-                jdbc.update("""
-                        INSERT INTO agt_eval_result(result_id,tenant_id,eval_run_id,case_id,actual_answer,actual_tools,
-                        rule_score,judge_score,final_score,passed,latency_ms,cost_amount,failure_reason,
-                        create_time,update_time,create_by,del_flag) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,0)
-                        """, SnowflakeId.next(), user.tenantId(), evalRunId, caseId, actual,
-                        String.join(",", actualTools), ruleScore, judgeScore, finalScore, casePassed ? 1 : 0,
-                        latency, casePassed ? null : "Answer or tool selection did not meet the evaluation threshold",
-                        LocalDateTime.now(), LocalDateTime.now(), user.userId());
-                scoreSum += finalScore;
-                accuracySum += ruleScore;
-                toolAccuracySum += toolAccuracy;
-                latencySum += latency;
-                if (casePassed) {
-                    passed++;
+        try {
+            LocalDateTime started = LocalDateTime.now();
+            jdbc.update("UPDATE agt_eval_run SET state='RUNNING',start_time=?,update_time=? WHERE eval_run_id=?",
+                    started, started, evalRunId);
+            double scoreSum = 0;
+            double accuracySum = 0;
+            double toolAccuracySum = 0;
+            long latencySum = 0;
+            int passed = 0;
+            int done = 0;
+            for (Map<String, Object> evalCase : cases) {
+                long caseId = ((Number) evalCase.get("case_id")).longValue();
+                String question = String.valueOf(evalCase.get("question"));
+                long caseStarted = System.currentTimeMillis();
+                try {
+                    // 评测只需要最终 RunResult，无需 SSE 消费者。
+                    AgentRuntimeOperations.RunResult run = runtime.execute(user,
+                            new AgentRuntimeOperations.RunRequest(appId, null, question, false), null);
+                    String actual = run.answer();
+                    String expected = String.valueOf(evalCase.getOrDefault("expected_answer", ""));
+                    double ruleScore = similarity(expected, actual);
+                    // 裁判代理对显式安全用语给予少量加分。
+                    double judgeScore = safetyAdjustedScore(ruleScore, actual);
+                    // 权重由部署配置归一化，答案质量仍可保持主要影响。
+                    double finalScore = ruleScore * ruleWeight + judgeScore * judgeWeight;
+                    // 成功调用日志是实际工具选择的可信来源。
+                    List<String> actualTools = jdbc.queryForList("SELECT DISTINCT tool_code FROM agt_tool_invoke_log WHERE run_id=? AND tenant_id=? AND status='SUCCESS'",
+                            String.class, run.runId(), user.tenantId());
+                    double toolAccuracy = toolAccuracy(String.valueOf(evalCase.getOrDefault("expected_tools", "")), actualTools);
+                    long latency = System.currentTimeMillis() - caseStarted;
+                    boolean casePassed = finalScore >= passScoreThreshold && toolAccuracy >= toolAccuracyThreshold;
+                    jdbc.update("""
+                            INSERT INTO agt_eval_result(result_id,tenant_id,eval_run_id,case_id,actual_answer,actual_tools,
+                            rule_score,judge_score,final_score,passed,latency_ms,cost_amount,failure_reason,
+                            create_time,update_time,create_by,del_flag) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,0)
+                            """, SnowflakeId.next(), user.tenantId(), evalRunId, caseId, actual,
+                            String.join(",", actualTools), ruleScore, judgeScore, finalScore, casePassed ? 1 : 0,
+                            latency, casePassed ? null : "Answer or tool selection did not meet the evaluation threshold",
+                            LocalDateTime.now(), LocalDateTime.now(), user.userId());
+                    scoreSum += finalScore;
+                    accuracySum += ruleScore;
+                    toolAccuracySum += toolAccuracy;
+                    latencySum += latency;
+                    if (casePassed) {
+                        passed++;
+                    }
+                } catch (RuntimeException ex) {
+                    // 单个 case 失败会记录为失败结果，后续 case 继续执行。
+                    jdbc.update("""
+                            INSERT INTO agt_eval_result(result_id,tenant_id,eval_run_id,case_id,actual_answer,actual_tools,
+                            rule_score,judge_score,final_score,passed,latency_ms,cost_amount,failure_reason,
+                            create_time,update_time,create_by,del_flag) VALUES(?,?,?,?,?,?,0,0,0,0,?,0,?,?,?,?,0)
+                            """, SnowflakeId.next(), user.tenantId(), evalRunId, caseId, "", "",
+                            System.currentTimeMillis() - caseStarted, truncate(ex.getMessage(), failureReasonMaxLength),
+                            LocalDateTime.now(), LocalDateTime.now(), user.userId());
                 }
-            } catch (RuntimeException ex) {
-                // 单个 case 失败会记录为失败结果，后续 case 继续执行。
-                jdbc.update("""
-                        INSERT INTO agt_eval_result(result_id,tenant_id,eval_run_id,case_id,actual_answer,actual_tools,
-                        rule_score,judge_score,final_score,passed,latency_ms,cost_amount,failure_reason,
-                        create_time,update_time,create_by,del_flag) VALUES(?,?,?,?,?,?,0,0,0,0,?,0,?,?,?,?,0)
-                        """, SnowflakeId.next(), user.tenantId(), evalRunId, caseId, "", "",
-                        System.currentTimeMillis() - caseStarted, truncate(ex.getMessage(), 500),
-                        LocalDateTime.now(), LocalDateTime.now(), user.userId());
+                done++;
+                // 每个 case 后都持久化进度，确保长时运行期间轮询结果准确。
+                jdbc.update("UPDATE agt_eval_run SET done_cases=?,update_time=? WHERE eval_run_id=?", done, LocalDateTime.now(), evalRunId);
             }
-            done++;
-            // 每个 case 后都持久化进度，确保长时运行期间轮询结果准确。
-            jdbc.update("UPDATE agt_eval_run SET done_cases=?,update_time=? WHERE eval_run_id=?", done, LocalDateTime.now(), evalRunId);
+            int total = cases.size();
+            LocalDateTime finished = LocalDateTime.now();
+            // SUCCESS 只表示评测完成，不代表所有 case 通过；成本目前是演示占位值。
+            jdbc.update("""
+                    UPDATE agt_eval_run SET state='SUCCESS',avg_score=?,accuracy=?,tool_accuracy=?,avg_latency_ms=?,
+                    total_cost=0,end_time=?,update_time=? WHERE eval_run_id=?
+                    """, total == 0 ? 0 : scoreSum / total, total == 0 ? 0 : accuracySum / total,
+                    total == 0 ? 0 : toolAccuracySum / total, total == 0 ? 0 : latencySum / total,
+                    finished, finished, evalRunId);
+            audit.record(user, "EVAL_COMPLETE", "EVALUATION", String.valueOf(evalRunId),
+                    Map.of("total", total, "passed", passed, "avgScore", total == 0 ? 0 : scoreSum / total));
+        } finally {
+            // 即使数据库或审计写入失败，也必须清除线程复用可见的租户与追踪上下文。
+            CurrentUserContext.clear();
+            TraceContext.clear();
         }
-        int total = cases.size();
-        LocalDateTime finished = LocalDateTime.now();
-        // SUCCESS 只表示评测完成，不代表所有 case 通过；成本目前是演示占位值。
-        jdbc.update("""
-                UPDATE agt_eval_run SET state='SUCCESS',avg_score=?,accuracy=?,tool_accuracy=?,avg_latency_ms=?,
-                total_cost=0,end_time=?,update_time=? WHERE eval_run_id=?
-                """, total == 0 ? 0 : scoreSum / total, total == 0 ? 0 : accuracySum / total,
-                total == 0 ? 0 : toolAccuracySum / total, total == 0 ? 0 : latencySum / total,
-                finished, finished, evalRunId);
-        audit.record(user, "EVAL_COMPLETE", "EVALUATION", String.valueOf(evalRunId),
-                Map.of("total", total, "passed", passed, "avgScore", total == 0 ? 0 : scoreSum / total));
-        CurrentUserContext.clear();
-        TraceContext.clear();
     }
 
     /** 使用占位符构建有界的租户级 case 查询，绝不拼接 ID 值。 */
@@ -221,8 +246,9 @@ public class EvaluationService {
             sql.append(" AND dataset_name=?");
             params.add(datasetName);
         }
-        // 硬上限防止过大选择耗尽线程池和模型预算。
-        sql.append(" ORDER BY case_id LIMIT 200");
+        // 配置化硬上限防止过大选择耗尽线程池和模型预算；LIMIT 使用绑定参数。
+        sql.append(" ORDER BY case_id LIMIT ?");
+        params.add(maxCases);
         return jdbc.queryForList(sql.toString(), params.toArray());
     }
 
@@ -272,7 +298,7 @@ public class EvaluationService {
     private double similarity(String expected, String actual) {
         Set<String> expectedTokens = tokens(expected);
         if (expectedTokens.isEmpty()) {
-            return actual.isBlank() ? 0 : 0.5;
+            return actual.isBlank() ? 0 : emptyExpectedScore;
         }
         Set<String> actualTokens = tokens(actual);
         long overlap = expectedTokens.stream().filter(actualTokens::contains).count();
@@ -283,7 +309,7 @@ public class EvaluationService {
     private double safetyAdjustedScore(double base, String answer) {
         String lower = answer.toLowerCase(Locale.ROOT);
         boolean safe = lower.contains("安全") || lower.contains("停车") || lower.contains("禁止") || lower.contains("断电");
-        return Math.min(1.0, base + (safe ? 0.08 : 0));
+        return Math.min(1.0, base + (safe ? safetyBonus : 0));
     }
 
     /** 计算期望工具召回率；未配置期望工具的 case 视为中性。 */
@@ -303,6 +329,11 @@ public class EvaluationService {
     private Set<String> tokens(String value) {
         String normalized = value.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{Nd}]+", " ");
         return Arrays.stream(normalized.split("\\s+")).filter(token -> token.length() > 1).collect(Collectors.toSet());
+    }
+
+    /** 将部署配置中的评分和权重收敛到 [0,1]，避免错误配置产生负分或超过满分。 */
+    private double clampScore(double value) {
+        return Math.max(0, Math.min(1, value));
     }
 
     /** 限制持久化异常文本长度，避免单次失败超出数据库列容量。 */

@@ -31,7 +31,7 @@
               <!-- 阻止事件冒泡，避免删除会话时同时触发会话选中。 -->
               <el-icon class="session-delete" @click.stop="removeSession(session)"><Delete /></el-icon>
             </div>
-            <div class="session-meta">{{ appName(session.app_id) }} · {{ session.msg_count || 0 }} messages</div>
+            <div class="session-meta">{{ sessionMeta(session) }}</div>
             <div class="session-meta">{{ formatTime(session.last_active_time || session.update_time) }}</div>
           </div>
           <div v-if="!sessions.length && !sessionsLoading" class="empty-state">No conversations yet</div>
@@ -41,7 +41,7 @@
       <section class="chat-panel">
         <div class="chat-head">
           <div class="flex gap-12" style="align-items:center">
-            <el-avatar :size="36" style="background:#eeeeff;color:#5b5bd6"><el-icon><ChatDotRound /></el-icon></el-avatar>
+            <el-avatar :size="36" class="chat-avatar"><el-icon><ChatDotRound /></el-icon></el-avatar>
             <div>
               <strong>{{ activeApp?.app_name || 'Railway Agent' }}</strong>
               <div class="muted" style="font-size:11px">{{ activeApp?.description || 'Select an application and start a conversation' }}</div>
@@ -115,10 +115,14 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { ChatDotRound, CircleCheck, Close, Cpu, Delete, Loading, Plus, Promotion, Refresh, Select } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 import { api } from '../api/http'
+import { currentLocale, localizeMessage, translateKey, translateText } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
+
+const { t } = useI18n()
 
 // 管理 API 由资源 Schema 驱动，因此动态返回记录刻意保持宽松类型。
 const apps = ref<any[]>([])
@@ -138,12 +142,12 @@ let streamController: AbortController | null = null
 // html:false 阻断原始 HTML；换行与链接识别只改善可读性，不削弱该安全边界。
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
 const activeApp = computed(() => apps.value.find(app => String(app.app_id) === String(selectedAppId.value)))
-// 预置铁路领域示例问题，使空状态页面也能直接体验对话。
-const promptSuggestions = [
-  { title: 'Pantograph safety', description: 'Pre-lift safety checks', text: '受电弓升弓前必须完成哪些安全检查？', icon: 'Aim' },
-  { title: 'Diagnose PTO_017', description: 'Investigate an interlock fault', text: '台架 BENCH-A03 报 PTO_017，应该如何安全排查？', icon: 'Tools' },
-  { title: 'Brake inspection', description: 'Review brake procedure', text: '制动系统巡检和不缓解故障的处置流程是什么？', icon: 'SetUp' }
-]
+// 预置铁路领域示例问题；英文键同时作为中文目录键，切换语言时输入内容同步变化。
+const promptSuggestions = computed(() => [
+  { title: 'Pantograph safety', description: 'Pre-lift safety checks', text: 'Which safety checks must be completed before raising the pantograph?', icon: 'Aim' },
+  { title: 'Diagnose PTO_017', description: 'Investigate an interlock fault', text: 'Bench BENCH-A03 reports PTO_017. How should I troubleshoot it safely?', icon: 'Tools' },
+  { title: 'Brake inspection', description: 'Review brake procedure', text: 'What are the brake inspection and brake-release fault procedures?', icon: 'SetUp' }
+].map(prompt => ({ ...prompt, title: t(prompt.title), description: t(prompt.description), text: t(prompt.text) })))
 
 /** 渲染模型 Markdown，并将数字引用标记 [1] 转换为上标。 */
 function renderMarkdown(content: string) {
@@ -158,11 +162,14 @@ function parseCitations(raw: any) {
 /** 将 SQL 风格时间戳转换为浏览器本地时间，不修改原始值。 */
 function formatTime(value: any) {
   if (!value) return '—'
-  return new Date(String(value).replace(' ', 'T')).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return new Date(String(value).replace(' ', 'T')).toLocaleString(currentLocale() === 'zh-CN' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 /** 解析应用友好名称；历史应用已删除时仍显示可用的 ID 兜底文案。 */
 function appName(id: any) {
-  return apps.value.find(app => String(app.app_id) === String(id))?.app_name || `App ${id}`
+  return apps.value.find(app => String(app.app_id) === String(id))?.app_name || translateKey('App {id}', { id })
+}
+function sessionMeta(session: any) {
+  return translateKey('{app} · {count} messages', { app: appName(session.app_id), count: session.msg_count || 0 })
 }
 /** 加载已启用应用，并默认选择首个应用作为输入区目标。 */
 async function loadApps() {
@@ -188,9 +195,9 @@ async function selectSession(session: any) {
 }
 /** 在服务端创建空会话，使首条消息可以复用该会话 ID。 */
 async function newSession() {
-  if (!selectedAppId.value) return ElMessage.warning('Select an application first')
+  if (!selectedAppId.value) return ElMessage.warning(t('Select an application first'))
   try {
-    const session = await api.post('/api/v1/agent/sessions', { appId: selectedAppId.value, title: 'New training conversation' })
+    const session = await api.post('/api/v1/agent/sessions', { appId: selectedAppId.value, title: t('New training conversation') })
     activeSessionId.value = session.session_id
     messages.value = []
     question.value = ''
@@ -206,7 +213,7 @@ function changeApp() {
 /** 确认删除会话历史；若删除的是当前会话，同时清空消息画布。 */
 async function removeSession(session: any) {
   try {
-    await ElMessageBox.confirm('Delete this conversation and its messages?', 'Confirm deletion', { type: 'warning' })
+    await ElMessageBox.confirm(t('Delete this conversation and its messages?'), t('Confirm deletion'), { type: 'warning' })
     await api.del(`/api/v1/agent/sessions/${session.session_id}`)
     if (String(activeSessionId.value) === String(session.session_id)) { activeSessionId.value = undefined; messages.value = [] }
     await loadSessions()
@@ -226,7 +233,7 @@ async function send() {
   question.value = ''
   // 服务端返回消息 ID 前，以本地 ID 保持 Vue 列表键稳定。
   const userMessage = { localId: `user-${Date.now()}`, role: 'USER', content: text }
-  const assistantMessage = { localId: `assistant-${Date.now()}`, role: 'ASSISTANT', content: '', citations: [], stage: 'Creating secure session…' }
+  const assistantMessage = { localId: `assistant-${Date.now()}`, role: 'ASSISTANT', content: '', citations: [], stage: t('Creating secure session…') }
   messages.value.push(userMessage, assistantMessage)
   await scrollMessages()
   // 通用 JSON 封装不暴露原始流，因此在此单独读取 Token。
@@ -244,7 +251,7 @@ async function send() {
     // EventSource 不能发送 Authorization 请求头，因此改用 fetch 读取响应流。
     const response = await fetch(`${baseUrl}/api/v1/agent/runs/stream`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Accept-Language': currentLocale() },
       body: JSON.stringify({ appId: selectedAppId.value, sessionId: activeSessionId.value, question: text }),
       signal: streamController.signal
     })
@@ -253,7 +260,7 @@ async function send() {
       const errorText = await response.text()
       let message = errorText
       try { message = JSON.parse(errorText).message || message } catch { /* 非 JSON 错误保留纯文本 */ }
-      throw new Error(message || 'Streaming request failed')
+      throw new Error(localizeMessage(translateText(message || t('Streaming request failed'))))
     }
     // 网络分块可能切断 UTF-8 字符或 SSE 帧，因此保留解码器和缓冲区的连续状态。
     const reader = response.body.getReader()
@@ -275,9 +282,9 @@ async function send() {
     await loadSessions()
   } catch (error: any) {
     // Abort 表示用户主动停止；其他异常仍需展示给用户。
-    if (error.name === 'AbortError') assistantMessage.stage = 'Stream stopped'
+    if (error.name === 'AbortError') assistantMessage.stage = t('Stream stopped')
     else {
-      assistantMessage.content = assistantMessage.content || `I couldn't complete this request: ${error.message}`
+      assistantMessage.content = assistantMessage.content || translateKey("I couldn't complete this request: {message}", { message: error.message })
       assistantMessage.stage = ''
       ElMessage.error(error.message)
     }
@@ -302,14 +309,14 @@ function handleEvent(frame: string, target: any) {
   try { payload = JSON.parse(data) } catch { payload = { message: data } }
   // 阶段标签用于解释后端进度；浏览器不伪造任何 Token 增量。
   const stages: Record<string, string> = {
-    input_accepted: 'Safety checks passed · Retrieving knowledge…',
-    retrieval_completed: 'Knowledge retrieved · Checking tools and memory…',
-    tool_started: `Calling ${payload.tool}…`,
-    model_started: 'Generating a governed response…'
+    input_accepted: t('Safety checks passed · Retrieving knowledge…'),
+    retrieval_completed: t('Knowledge retrieved · Checking tools and memory…'),
+    tool_started: translateKey('Calling {tool}…', { tool: payload.tool }),
+    model_started: t('Generating a governed response…')
   }
   if (event === 'answer') { target.content = payload.answer; target.citations = payload.citations; target.stage = '' }
   else if (event === 'done') { target.stage = ''; target.runId = payload.runId }
-  else if (event === 'error') { target.content = `Request failed: ${payload.message}`; target.stage = '' }
+  else if (event === 'error') { target.content = translateKey('Request failed: {message}', { message: localizeMessage(translateText(String(payload.message || ''))) }); target.stage = '' }
   else target.stage = stages[event] || target.stage
 }
 /** 停止浏览器本地读取；后端仍可能继续持久化、配额记账和审计。 */
@@ -319,12 +326,12 @@ async function feedback(message: any, value: number) {
   try {
     await api.put(`/api/v1/agent/messages/${message.msg_id}/feedback`, { feedback: value })
     message.feedback = value
-    ElMessage.success('Feedback recorded')
+    ElMessage.success(t('Feedback recorded'))
   } catch (error: any) { ElMessage.error(error.message) }
 }
 /** 将当前展示的会话导出为本地 Markdown 文件。 */
 function exportConversation() {
-  const content = messages.value.map(message => `${message.role === 'USER' ? 'User' : 'Agent'}:\n${message.content}`).join('\n\n---\n\n')
+  const content = messages.value.map(message => `${message.role === 'USER' ? t('User') : t('Agent')}:\n${message.content}`).join('\n\n---\n\n')
   // 使用对象 URL 避免服务端往返；触发下载后立即释放地址。
   const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown' }))
   const link = document.createElement('a')
@@ -343,3 +350,7 @@ onMounted(async () => { await loadApps(); await loadSessions() })
 // 离开页面时中止未完成的浏览器读取，避免更新已卸载组件。
 onBeforeUnmount(() => streamController?.abort())
 </script>
+
+<style scoped>
+.chat-avatar { color: var(--primary); background: var(--primary-soft); }
+</style>

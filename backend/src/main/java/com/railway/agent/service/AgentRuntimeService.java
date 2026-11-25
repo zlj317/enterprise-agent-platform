@@ -25,16 +25,7 @@ import java.util.regex.Pattern;
  * Redis Streams 和跨实例恢复仍属于后续基础设施工作。</p>
  */
 @Service
-public class AgentRuntimeService {
-    /** 同步和 SSE 执行端点共用的输入结构。 */
-    public record RunRequest(long appId, Long sessionId, String question, Boolean simulateFailure) {}
-    /** 一个具名 SSE 事件；数据由控制器序列化，而不是由本服务序列化。 */
-    public record RuntimeEvent(String type, Map<String, Object> data) {}
-    /** 持久化完成后返回给 API 客户端的不可变执行摘要。 */
-    public record RunResult(long runId, Long sessionId, String state, String answer,
-                            List<Map<String, Object>> steps, List<Map<String, Object>> citations,
-                            int promptTokens, int completionTokens, String modelCode,
-                            long latencyMs, String traceId) {}
+public class AgentRuntimeService implements AgentRuntimeOperations {
 
     // 构造器注入让每个外部能力都可替换、可测试。
     private final JdbcTemplate jdbc;

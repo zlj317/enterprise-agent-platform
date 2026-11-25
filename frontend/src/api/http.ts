@@ -1,3 +1,5 @@
+import { currentLocale, localizeMessage, translateText } from '../i18n'
+
 // 基础地址为空时请求同源接口，由 Vite 或 Nginx 代理；独立部署可通过 VITE_API_BASE_URL 指定网关地址。
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
@@ -20,7 +22,7 @@ async function parseResponse(response: Response) {
     }
   }
   if (!response.ok) {
-    const message = payload?.message || `Request failed with HTTP ${response.status}`
+    const message = localizeMessage(translateText(String(payload?.message || `Request failed with HTTP ${response.status}`)))
     if (response.status === 401) {
       // 收到 401 时清除本地会话并返回登录页；已经在登录页则避免重复跳转。
       localStorage.removeItem('agent_token')
@@ -30,7 +32,7 @@ async function parseResponse(response: Response) {
     throw new Error(message)
   }
   if (payload && typeof payload === 'object' && 'code' in payload) {
-    if (payload.code !== 0) throw new Error(payload.message || 'API request failed')
+    if (payload.code !== 0) throw new Error(localizeMessage(translateText(String(payload.message || 'API request failed'))))
     return payload.data
   }
   return payload
@@ -48,6 +50,7 @@ export async function apiRequest(path: string, options: RequestInit = {}) {
   const headers = new Headers(options.headers)
   const token = authToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
+  headers.set('Accept-Language', currentLocale())
   // multipart 边界由浏览器生成；仅普通对象或字符串请求体需要补充 JSON Content-Type。
   if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
@@ -87,8 +90,9 @@ export async function downloadFile(path: string, fileName: string) {
   const headers = new Headers()
   const token = authToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
+  headers.set('Accept-Language', currentLocale())
   const response = await fetch(baseUrl + path, { headers })
-  if (!response.ok) throw new Error('Unable to download file')
+  if (!response.ok) throw new Error(localizeMessage('Unable to download file'))
   const blob = await response.blob()
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')

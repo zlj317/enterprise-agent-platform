@@ -31,17 +31,17 @@
     </el-card>
 
     <!-- 轨迹内容通过文本插值或 pre 标签展示，绝不作为 HTML 执行。 -->
-    <el-drawer v-model="traceVisible" :title="`Run ${selectedRun?.run_id || ''} · execution trace`" size="780px">
+    <el-drawer v-model="traceVisible" :title="translateKey('Run {id} · execution trace', { id: selectedRun?.run_id || '' })" size="780px">
       <template v-if="trace">
-        <div class="metric-strip"><div class="metric-box"><span>State</span><strong><StatusTag :value="trace.state" /></strong></div><div class="metric-box"><span>Latency</span><strong>{{ trace.cost_ms }} ms</strong></div><div class="metric-box"><span>Iterations</span><strong>{{ trace.iterations }}</strong></div></div>
+        <div class="metric-strip"><div class="metric-box"><span>{{ t('State') }}</span><strong><StatusTag :value="trace.state" /></strong></div><div class="metric-box"><span>{{ t('Latency') }}</span><strong>{{ translateKey('{value} ms', { value: trace.cost_ms }) }}</strong></div><div class="metric-box"><span>{{ t('Iterations') }}</span><strong>{{ trace.iterations }}</strong></div></div>
         <el-descriptions :column="2" border><el-descriptions-item label="Application">{{ trace.app_id }}</el-descriptions-item><el-descriptions-item label="Model">{{ trace.model_code }}</el-descriptions-item><el-descriptions-item label="Prompt tokens">{{ trace.prompt_tokens }}</el-descriptions-item><el-descriptions-item label="Completion tokens">{{ trace.completion_tokens }}</el-descriptions-item><el-descriptions-item label="Trace ID">{{ trace.trace_id }}</el-descriptions-item><el-descriptions-item label="Session">{{ trace.session_id }}</el-descriptions-item></el-descriptions>
-        <h3 class="section-title mt-24">Input</h3><div class="output-panel">{{ trace.input_text }}</div>
-        <h3 class="section-title mt-24">Output</h3><div class="trace-output">{{ trace.output_text || 'No final output' }}</div>
+        <h3 class="section-title mt-24">{{ t('Input') }}</h3><div class="output-panel">{{ trace.input_text }}</div>
+        <h3 class="section-title mt-24">{{ t('Output') }}</h3><div class="trace-output">{{ trace.output_text || t('No final output') }}</div>
         <!-- 步骤顺序和耗时来自已持久化的运行检查点。 -->
-        <h3 class="section-title mt-24">Execution steps</h3>
+        <h3 class="section-title mt-24">{{ t('Execution steps') }}</h3>
         <el-timeline>
-          <el-timeline-item v-for="step in trace.steps" :key="step.step_id" :timestamp="`Step ${step.step_no} · ${step.cost_ms} ms`" :type="step.status === 'ERROR' ? 'danger' : 'primary'">
-            <strong>{{ step.step_type }}</strong><StatusTag :value="step.status" />
+          <el-timeline-item v-for="step in trace.steps" :key="step.step_id" :timestamp="translateKey('Step {step} · {cost} ms', { step: step.step_no, cost: step.cost_ms })" :type="step.status === 'ERROR' ? 'danger' : 'primary'">
+            <strong>{{ t(step.step_type) }}</strong><StatusTag :value="step.status" />
             <pre class="trace-pre">{{ step.output_json || step.output || step.output_text || '' }}</pre>
           </el-timeline-item>
         </el-timeline>
@@ -54,11 +54,15 @@
 /** 运行可观测性控制台，展示有上限的记录、工作流操作和运行轨迹。 */
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import { Refresh } from '@element-plus/icons-vue'
 import { api } from '../api/http'
+import { translateKey } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
 import StatusTag from '../components/StatusTag.vue'
 import ResourceManager from '../components/ResourceManager.vue'
+
+const { t } = useI18n()
 
 // 每个通用标签挂载独立的只读 ResourceManager，并单独加载数据。
 const tab = ref('runs')
@@ -82,11 +86,11 @@ const workflowColumns = [{ prop:'task_id', label:'Task', width:170 }, { prop:'ta
 /** 加载数量有上限的运行页用于摘要指标；详细表格由 ResourceManager 加载。 */
 async function loadStats() { const result = await api.get('/api/v1/resources/runs', { page:1, size:500 }); runs.value = result.records || [] }
 /** 刷新摘要指标并提示完成，不重新加载每个通用标签页。 */
-async function refresh() { await loadStats(); ElMessage.success('Runtime metrics refreshed') }
+async function refresh() { await loadStats(); ElMessage.success(t('Runtime metrics refreshed')) }
 /** 立即打开轨迹抽屉，再从已授权的详情接口填充数据。 */
 async function openRun(row: any) { selectedRun.value = row; traceVisible.value = true; try { trace.value = await api.get(`/api/v1/agent/runs/${row.run_id}`) } catch (error: any) { ElMessage.error(error.message) } }
 /** 发送协作式工作流命令；用户可刷新表格查看最新状态。 */
-async function taskAction(row: any, action: string) { try { await api.post(`/api/v1/workflows/${row.task_id}/${action}`, {}); ElMessage.success(`Task ${action}d`) } catch (error: any) { ElMessage.error(error.message) } }
+async function taskAction(row: any, action: string) { try { await api.post(`/api/v1/workflows/${row.task_id}/${action}`, {}); const messages: Record<string, string> = { pause:'Task paused', resume:'Task resumed', cancel:'Task cancelled' }; const message = messages[action] || 'Task updated'; ElMessage.success(t(message)) } catch (error: any) { ElMessage.error(error.message) } }
 // 进入页面时加载摘要指标；各记录列表在对应标签渲染时加载。
 onMounted(loadStats)
 </script>

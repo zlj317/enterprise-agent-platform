@@ -1,0 +1,18 @@
+spring:
+  application:
+    name: model-gateway
+  config:
+    import: classpath:microservices-common.yml
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./data/microservices/agent_platform;MODE=MySQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=TRUE;DB_CLOSE_DELAY=-1}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+    driver-class-name: ${DB_DRIVER:org.h2.Driver}
+server:
+  port: ${SERVER_PORT:9015}
+  address: 0.0.0.0
+app:
+  # 模型网关启用共享模型接入服务和本领域资源 CRUD。
+  features:
+    model: true
+    resource: true
