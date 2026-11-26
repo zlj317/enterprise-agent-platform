@@ -46,7 +46,7 @@
       退回原始 JSON 编辑器，使新增资源无需先修改前端组件。
     -->
     <el-drawer v-model="drawerVisible" :title="editing ? t('Edit record') : t('New record')" size="520px">
-      <el-form label-position="top" :model="form">
+      <el-form ref="formRef" label-position="top" :model="form" :rules="validationRules">
         <template v-if="fields.length">
           <div class="form-grid">
             <!-- 文本域、JSON 等宽控件独占一行，紧凑控件与其他字段并排显示。 -->
@@ -86,7 +86,7 @@
  * ResourceController 会在服务端再次检查资源归属、保留字段和密钥信息。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { Plus, Search } from '@element-plus/icons-vue'
 import { api } from '../api/http'
@@ -160,6 +160,17 @@ const currentId = ref<any>(null)
 // 字段表单与 JSON 编辑器共用 save() 中的载荷规范化流程。
 const form = reactive<Record<string, any>>({})
 const jsonForm = ref('{}')
+// 表单实例用于在提交前执行字段元数据中声明的必填校验。
+const formRef = ref<FormInstance>()
+// 后端仍拥有最终字段约束；浏览器校验只避免明显无效的提交。
+const validationRules = computed(() => Object.fromEntries(
+  props.fields.filter(field => field.required).map(field => [field.key, [{
+    required: true,
+    whitespace: true,
+    message: t('{field} is required', { field: t(field.label) }),
+    trigger: 'blur'
+  }]])
+))
 // 这些密钥字段不会出现在自动列或原始 JSON 编辑器中，作为界面层安全防护。
 const sensitiveKeys = ['password', 'client_secret', 'secret', 'api_key_ref']
 
@@ -256,6 +267,11 @@ function openEdit(row: any) {
  * JSON 解析异常会被捕获并显示，避免抽屉意外关闭导致输入丢失。
  */
 async function save() {
+  // 显式字段表单先校验；JSON 编辑器仍由解析与后端 Schema 校验兜底。
+  if (props.fields.length) {
+    const valid = await formRef.value?.validate().catch(() => false)
+    if (!valid) return
+  }
   saving.value = true
   try {
     let payload: Record<string, any>
@@ -302,8 +318,12 @@ async function remove(row: any) {
   }
 }
 
-// 父页面切换 resource 时复用同一组件实例，并自动重新加载数据。
-watch(() => props.resource, load)
+// 首次挂载与资源切换都必须立即加载，避免表格一直等待一个不会触发的属性更新。
+watch(() => props.resource, () => {
+  page.value = 1
+  records.value = []
+  load()
+}, { immediate: true })
 // 新搜索总是回到第一页，避免用户停留在没有结果的后续页码。
 watch(keyword, () => { page.value = 1 })
 // 向父页面暴露刷新方法，便于关联资源变化后同步更新表格。

@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tools.jackson.databind.ObjectMapper;
 
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -87,8 +88,12 @@ public class AgentController {
 
     /** 流式发送阶段事件，持久化仍在运行时中完整执行。 */
     @PostMapping(value = "/runs/stream", produces = "text/event-stream")
-    public SseEmitter stream(@AuthenticationPrincipal AuthUser user, @RequestBody AgentRuntimeOperations.RunRequest request) {
+    public SseEmitter stream(@AuthenticationPrincipal AuthUser user, @RequestBody AgentRuntimeOperations.RunRequest request,
+            HttpServletResponse response) {
         permissions.require(user, "chat:use");
+        // SSE 结束后直接关闭连接，以明确 EOF 边界兼容会省略 chunked 终止块的 Servlet 容器实现。
+        response.setHeader("Connection", "close");
+        response.setHeader("X-Accel-Buffering", "no");
         SseEmitter emitter = new SseEmitter(streamTimeoutMs);
         executor.execute(() -> {
             // Servlet 线程上下文不会自动传播到线程池。

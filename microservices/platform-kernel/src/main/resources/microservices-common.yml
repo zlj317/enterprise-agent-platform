@@ -25,6 +25,12 @@ management:
 
 app:
   demo-mode: ${APP_DEMO_MODE:true}
+  executor:
+    # 各服务按需使用共享有界线程池；默认参数与单体版一致，队列满时快速失败。
+    core-pool-size: ${EXECUTOR_CORE_POOL_SIZE:16}
+    max-pool-size: ${EXECUTOR_MAX_POOL_SIZE:64}
+    queue-capacity: ${EXECUTOR_QUEUE_CAPACITY:200}
+    keep-alive-seconds: ${EXECUTOR_KEEP_ALIVE_SECONDS:60}
   internal:
     # 内部身份使用 HMAC 签名；生产环境必须注入至少 32 字符的高熵密钥。
     secret: ${INTERNAL_SIGNING_SECRET:microservice-local-demo-secret-change-me-0123456789}
@@ -59,8 +65,7 @@ app:
   webhook:
     connect-timeout-ms: ${WEBHOOK_CONNECT_TIMEOUT_MS:2000}
     request-timeout-ms: ${WEBHOOK_REQUEST_TIMEOUT_MS:5000}
-  security:
-    public-paths: ""
+  # 公开路径由各服务 application.yml 声明；共享配置不设置默认值，避免覆盖服务级安全边界。
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
   services:

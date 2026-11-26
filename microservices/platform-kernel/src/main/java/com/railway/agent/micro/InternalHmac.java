@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -22,16 +23,22 @@ import java.util.concurrent.ConcurrentHashMap;
 /** 为内部调用生成并校验带身份、时间戳和随机数的 HMAC-SHA-256 签名。 */
 @Component
 public class InternalHmac {
+    /** 仅供本地演示使用；非演示模式会拒绝该默认值，强制部署方提供独立密钥。 */
     private static final String DEFAULT_SECRET = "microservice-local-demo-secret-change-me-0123456789";
+    /** 身份文本使用 URL-safe Base64 编码，避免 Servlet 容器按 ISO-8859-1 重释中文字符。 */
+    private static final String ENCODED_IDENTITY_PREFIX = "v1.";
+    /** HMAC 密钥；只从配置注入，不写入日志、响应或数据库。 */
     private final String secret;
     /** 允许的时钟偏差窗口，同时作为 nonce 重放记录的有效期。 */
     private final long clockSkewSeconds;
-    /** 进程内 nonce 缓存上限，超过后清理过期记录。 */
+    /** 进程内 nonce 缓存硬上限；达到上限时先清理过期记录，仍满则拒绝新请求。 */
     private final int maxNonces;
     /** 无显式过期时间的内部身份有效期。 */
     private final long identityTtlSeconds;
+    /** nonce 到过期秒级时间戳的映射；判重、清理和插入必须同步完成。 */
     private final Map<String, Long> nonces = new ConcurrentHashMap<>();
 
+    /** 校验部署密钥强度并限制运行边界，防止错误配置扩大重放窗口或耗尽进程内存。 */
     public InternalHmac(@Value("${app.internal.secret:microservice-local-demo-secret-change-me-0123456789}") String secret,
                         @Value("${app.demo-mode:true}") boolean demoMode,
                         @Value("${app.internal.clock-skew-seconds:300}") long clockSkewSeconds,
@@ -60,10 +67,11 @@ public class InternalHmac {
         headers.set(InternalHeaders.SIGNATURE, signature);
         headers.set(InternalHeaders.USER_ID, Long.toString(identity.userId()));
         headers.set(InternalHeaders.TENANT_ID, Long.toString(identity.tenantId()));
-        headers.set(InternalHeaders.USERNAME, identity.username());
-        headers.set(InternalHeaders.DISPLAY_NAME, identity.displayName());
-        headers.set(InternalHeaders.ROLE_CODES, identity.roleCodes());
-        headers.set(InternalHeaders.PERMISSIONS, String.join(",", identity.permissions()));
+        // 签名仍基于原始 Unicode 文本；仅传输层编码，确保不同 HTTP 客户端和服务容器结果一致。
+        headers.set(InternalHeaders.USERNAME, encodeIdentity(identity.username()));
+        headers.set(InternalHeaders.DISPLAY_NAME, encodeIdentity(identity.displayName()));
+        headers.set(InternalHeaders.ROLE_CODES, encodeIdentity(identity.roleCodes()));
+        headers.set(InternalHeaders.PERMISSIONS, encodeIdentity(String.join(",", identity.permissions())));
         headers.set(InternalHeaders.USER_EXPIRES, Long.toString(expires));
         return headers;
     }
@@ -74,7 +82,8 @@ public class InternalHmac {
         String path = request.getRequestURI() + (request.getQueryString() == null ? "" : "?" + request.getQueryString());
         long timestamp = number(request.getHeader(InternalHeaders.TIMESTAMP), InternalHeaders.TIMESTAMP);
         long now = Instant.now().getEpochSecond();
-        if (Math.abs(now - timestamp) > clockSkewSeconds) {
+        // 使用区间比较而非 Math.abs，避免 Long.MIN_VALUE 参与减法时发生溢出而绕过时间窗校验。
+        if (timestamp < now - clockSkewSeconds || timestamp > now + clockSkewSeconds) {
             throw ApiException.unauthorized("Internal request timestamp is outside the allowed window");
         }
         String nonce = request.getHeader(InternalHeaders.NONCE);
@@ -84,28 +93,36 @@ public class InternalHmac {
         long userId = number(request.getHeader(InternalHeaders.USER_ID), InternalHeaders.USER_ID);
         long tenantId = number(request.getHeader(InternalHeaders.TENANT_ID), InternalHeaders.TENANT_ID);
         long expires = number(request.getHeader(InternalHeaders.USER_EXPIRES), InternalHeaders.USER_EXPIRES);
+        String username = decodeIdentity(request.getHeader(InternalHeaders.USERNAME), InternalHeaders.USERNAME);
+        String displayName = decodeIdentity(request.getHeader(InternalHeaders.DISPLAY_NAME), InternalHeaders.DISPLAY_NAME);
+        String roleCodes = decodeIdentity(request.getHeader(InternalHeaders.ROLE_CODES), InternalHeaders.ROLE_CODES);
+        String permissionsText = decodeIdentity(request.getHeader(InternalHeaders.PERMISSIONS), InternalHeaders.PERMISSIONS);
         String expected = signature(method, path, timestamp, nonce, userId, tenantId,
-                request.getHeader(InternalHeaders.USERNAME), request.getHeader(InternalHeaders.DISPLAY_NAME), request.getHeader(InternalHeaders.ROLE_CODES),
-                request.getHeader(InternalHeaders.PERMISSIONS), expires);
+                username, displayName, roleCodes, permissionsText, expires);
         String supplied = request.getHeader(InternalHeaders.SIGNATURE);
         if (supplied == null || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII), supplied.getBytes(StandardCharsets.US_ASCII))) {
             throw ApiException.unauthorized("Invalid internal request signature");
         }
-        // 签名验证通过后才占用 nonce，避免无效请求提前消耗合法请求的重放窗口。
-        Long previous = nonces.putIfAbsent(nonce, now + clockSkewSeconds);
-        if (previous != null) {
-            throw ApiException.unauthorized("Internal request nonce has already been used");
-        }
-        if (nonces.size() > maxNonces) {
-            nonces.entrySet().removeIf(entry -> entry.getValue() < now);
-        }
         if (expires < now) {
             throw ApiException.unauthorized("Internal identity has expired");
         }
-        List<String> permissions = request.getHeader(InternalHeaders.PERMISSIONS) == null || request.getHeader(InternalHeaders.PERMISSIONS).isBlank()
-                ? List.of() : Arrays.stream(request.getHeader(InternalHeaders.PERMISSIONS).split(",")).filter(value -> !value.isBlank()).toList();
-        return new AuthUser(userId, tenantId, value(request.getHeader(InternalHeaders.USERNAME)), value(request.getHeader(InternalHeaders.DISPLAY_NAME)),
-                value(request.getHeader(InternalHeaders.ROLE_CODES)), permissions, Instant.ofEpochSecond(expires));
+        // 签名与有效期均通过后才占用 nonce；锁内完成清理、判重和写入，保证缓存容量硬约束。
+        synchronized (nonces) {
+            // 已使用的 nonce 优先按重放拒绝，即使缓存恰好已满也不改变错误的认证语义。
+            if (nonces.containsKey(nonce)) {
+                throw ApiException.unauthorized("Internal request nonce has already been used");
+            }
+            if (nonces.size() >= maxNonces) {
+                nonces.entrySet().removeIf(entry -> entry.getValue() < now);
+            }
+            if (nonces.size() >= maxNonces) {
+                throw ApiException.serviceUnavailable("Internal nonce cache capacity exhausted");
+            }
+            nonces.put(nonce, now + clockSkewSeconds);
+        }
+        List<String> permissions = permissionsText.isBlank()
+                ? List.of() : Arrays.stream(permissionsText.split(",")).filter(value -> !value.isBlank()).toList();
+        return new AuthUser(userId, tenantId, username, displayName, roleCodes, permissions, Instant.ofEpochSecond(expires));
     }
 
     /** 计算规范化签名；每段使用长度前缀，避免身份文本中的分隔符造成歧义。 */
@@ -122,6 +139,7 @@ public class InternalHmac {
         }
     }
 
+    /** 严格解析数值身份头；缺失、空白或非数字统一返回 401，不泄露具体解析异常。 */
     private long number(String value, String name) {
         try {
             if (value == null || value.isBlank()) {
@@ -133,13 +151,37 @@ public class InternalHmac {
         }
     }
 
+    /** 为每段追加字符长度前缀，确保不同字段边界在签名输入中无歧义。 */
     private String part(Object value) {
         String text = value == null ? "" : String.valueOf(value);
         return text.length() + ":" + text;
     }
 
+    /** 将缺失身份文本规范为空串，保证签名双方对 null 与空值采用相同编码。 */
     private String value(String text) {
         return text == null ? "" : text;
+    }
+
+    /** 将身份文本编码为 ASCII 安全头；空前值也保留明确编码，便于校验端统一还原。 */
+    private String encodeIdentity(String text) {
+        return ENCODED_IDENTITY_PREFIX + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(value(text).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** 还原身份文本；未带版本前缀的旧格式仍可按原字符串读取，支持滚动发布期间兼容。 */
+    private String decodeIdentity(String text, String headerName) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        if (!text.startsWith(ENCODED_IDENTITY_PREFIX)) {
+            return text;
+        }
+        try {
+            return new String(Base64.getUrlDecoder().decode(text.substring(ENCODED_IDENTITY_PREFIX.length())),
+                    StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.unauthorized("Invalid internal identity encoding: " + headerName);
+        }
     }
 
     /** 供调度器和内部客户端构造使用配置有效期的租户级系统身份。 */

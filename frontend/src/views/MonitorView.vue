@@ -37,12 +37,12 @@
         <el-descriptions :column="2" border><el-descriptions-item label="Application">{{ trace.app_id }}</el-descriptions-item><el-descriptions-item label="Model">{{ trace.model_code }}</el-descriptions-item><el-descriptions-item label="Prompt tokens">{{ trace.prompt_tokens }}</el-descriptions-item><el-descriptions-item label="Completion tokens">{{ trace.completion_tokens }}</el-descriptions-item><el-descriptions-item label="Trace ID">{{ trace.trace_id }}</el-descriptions-item><el-descriptions-item label="Session">{{ trace.session_id }}</el-descriptions-item></el-descriptions>
         <h3 class="section-title mt-24">{{ t('Input') }}</h3><div class="output-panel">{{ trace.input_text }}</div>
         <h3 class="section-title mt-24">{{ t('Output') }}</h3><div class="trace-output">{{ trace.output_text || t('No final output') }}</div>
-        <!-- 步骤顺序和耗时来自已持久化的运行检查点。 -->
+        <!-- 步骤序号、耗时和输入/输出快照来自运行步骤表（seq、cost_ms、input_snapshot、output_snapshot）。 -->
         <h3 class="section-title mt-24">{{ t('Execution steps') }}</h3>
         <el-timeline>
-          <el-timeline-item v-for="step in trace.steps" :key="step.step_id" :timestamp="translateKey('Step {step} · {cost} ms', { step: step.step_no, cost: step.cost_ms })" :type="step.status === 'ERROR' ? 'danger' : 'primary'">
+          <el-timeline-item v-for="step in trace.steps" :key="step.step_id" :timestamp="translateKey('Step {step} · {cost} ms', { step: step.seq, cost: step.cost_ms })" :type="step.status === 'ERROR' ? 'danger' : 'primary'">
             <strong>{{ t(step.step_type) }}</strong><StatusTag :value="step.status" />
-            <pre class="trace-pre">{{ step.output_json || step.output || step.output_text || '' }}</pre>
+            <pre class="trace-pre">{{ step.output_snapshot || step.output_json || step.output_text || '' }}</pre>
           </el-timeline-item>
         </el-timeline>
       </template>

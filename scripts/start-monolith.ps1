@@ -80,6 +80,8 @@ Start-LocalProcess 'rag' $python @('-m', 'uvicorn', 'app:app', '--host', '127.0.
     (Join-Path $Root 'rag-service') 'http://127.0.0.1:8000/health'
 Start-LocalProcess 'backend' 'java' @('-jar', (Join-Path $Root 'backend/target/enterprise-agent-platform-1.0.0.jar')) `
     $Root 'http://127.0.0.1:8080/actuator/health'
+# 单体版浏览器请求必须指向 8080，避免继承其他版本启动脚本留下的网关地址。
+$env:BACKEND_URL = 'http://127.0.0.1:8080'
 Start-LocalProcess 'frontend' 'pnpm.cmd' @('--dir', (Join-Path $Root 'frontend'), 'dev', '--port', '5173') `
     $Root 'http://127.0.0.1:5173/'
 

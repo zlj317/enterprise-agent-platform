@@ -314,7 +314,7 @@ public class ToolService {
         circuits.remove(String.valueOf(tool.get("tool_code")));
     }
 
-    /** 增加失败计数，三次失败后将工具下线。 */
+    /** 增加失败计数，达到 app.tool.circuit-failure-threshold 配置阈值后将工具下线。 */
     private void recordFailure(Map<String, Object> tool) {
         jdbc.update("UPDATE agt_tool SET fail_count=fail_count+1 WHERE tool_id=?", tool.get("tool_id"));
         String key = String.valueOf(tool.get("tool_code"));

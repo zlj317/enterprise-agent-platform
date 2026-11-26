@@ -23,7 +23,7 @@ Screenshots are intentionally captured after step 8. The README is intentionally
 docs/
   Dual-Edition-Design.md
   Dual-Edition-Implementation.md
-  screenshots/
+  images/
 
 frontend/
   src/i18n/

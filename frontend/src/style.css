@@ -92,6 +92,69 @@
   --stat-glow: #2b2b55;
 }
 
+/*
+ * 将 Element Plus 的语义变量映射到设计令牌。组件库默认使用固定的浅色十六进制值，
+ * 若不映射，深色主题下卡片文字、标签和下拉面板会残留浅色外观。
+ */
+:root {
+  --el-color-white: #ffffff;
+  --el-color-black: #000000;
+  --el-color-primary: var(--primary);
+  --el-color-primary-dark-2: var(--primary-dark);
+  --el-color-primary-light-3: color-mix(in srgb, var(--primary) 70%, var(--card));
+  --el-color-primary-light-5: color-mix(in srgb, var(--primary) 50%, var(--card));
+  --el-color-primary-light-7: color-mix(in srgb, var(--primary) 30%, var(--card));
+  --el-color-primary-light-8: color-mix(in srgb, var(--primary) 20%, var(--card));
+  --el-color-primary-light-9: color-mix(in srgb, var(--primary) 10%, var(--card));
+  --el-color-success: var(--success);
+  --el-color-success-light-8: color-mix(in srgb, var(--success) 20%, var(--card));
+  --el-color-success-light-9: color-mix(in srgb, var(--success) 10%, var(--card));
+  --el-color-warning: var(--warning);
+  --el-color-warning-light-8: color-mix(in srgb, var(--warning) 20%, var(--card));
+  --el-color-warning-light-9: color-mix(in srgb, var(--warning) 10%, var(--card));
+  --el-color-danger: var(--danger);
+  --el-color-error: var(--danger);
+  --el-color-danger-light-8: color-mix(in srgb, var(--danger) 20%, var(--card));
+  --el-color-danger-light-9: color-mix(in srgb, var(--danger) 10%, var(--card));
+  --el-color-error-light-8: color-mix(in srgb, var(--danger) 20%, var(--card));
+  --el-color-error-light-9: color-mix(in srgb, var(--danger) 10%, var(--card));
+  --el-color-info: var(--muted);
+  --el-color-info-light-8: color-mix(in srgb, var(--muted) 20%, var(--card));
+  --el-color-info-light-9: color-mix(in srgb, var(--muted) 10%, var(--card));
+  --el-text-color-primary: var(--ink);
+  --el-text-color-regular: var(--muted-strong);
+  --el-text-color-secondary: var(--muted);
+  --el-text-color-placeholder: var(--muted);
+  --el-text-color-disabled: var(--muted);
+  --el-border-color: var(--line-strong);
+  --el-border-color-light: var(--line);
+  --el-border-color-lighter: var(--line);
+  --el-border-color-extra-light: var(--line);
+  --el-border-color-dark: var(--line-strong);
+  --el-border-color-darker: var(--line-strong);
+  --el-fill-color: var(--neutral-soft);
+  --el-fill-color-light: var(--card-soft);
+  --el-fill-color-lighter: var(--card-tint);
+  --el-fill-color-extra-light: var(--card-tint);
+  --el-fill-color-dark: var(--neutral-soft);
+  --el-fill-color-darker: var(--neutral-soft);
+  --el-fill-color-blank: var(--card);
+  --el-bg-color: var(--card);
+  --el-bg-color-page: var(--bg);
+  --el-bg-color-overlay: var(--card);
+  --el-mask-color: color-mix(in srgb, var(--card) 90%, transparent);
+  --el-mask-color-extra-light: color-mix(in srgb, var(--card) 30%, transparent);
+  --el-disabled-bg-color: var(--neutral-soft);
+  --el-disabled-text-color: var(--muted);
+  --el-disabled-border-color: var(--line);
+  --el-box-shadow-light: 0 0 12px var(--shadow);
+  --el-box-shadow: 0 12px 32px 4px var(--shadow-strong);
+  --el-box-shadow-dark: 0 16px 48px 12px var(--shadow-strong);
+  --el-overlay-color: var(--overlay);
+}
+/* 深色提示气泡若沿用文字色作为背景会变成浅底白字，因此固定为代码块配色。 */
+.el-popper.is-dark, .el-popper.is-dark .el-popper__arrow::before { background: var(--code-bg); color: var(--code-ink); }
+
 /* 在组件库样式生效前统一盒模型与页面默认值。 */
 * { box-sizing: border-box; }
 html, body, #app { min-height: 100%; margin: 0; }

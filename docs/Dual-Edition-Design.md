@@ -270,7 +270,7 @@ The outbox uses `eventId` as the idempotency key. Consumers record processed IDs
 - Use a 1440×1000 viewport.
 - Normal pages: full-page screenshots.
 - Dialogs and drawers: viewport screenshots with surrounding context.
-- Save all images under `docs/screenshots/`.
+- Save all images under `docs/images/`.
 - Include representative monolith screens and representative microservice/gateway evidence.
 - Avoid destructive actions during capture.
 

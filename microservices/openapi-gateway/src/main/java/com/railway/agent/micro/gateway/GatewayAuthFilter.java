@@ -27,17 +27,27 @@ import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
 
-/** 网关验证持久会话，并把不可信浏览器身份头替换为下游可验证的 HMAC 身份。 */
+/**
+ * 网关认证边界：验证浏览器持久会话，再为下游请求重新签发内部 HMAC 身份。
+ *
+ * <p>浏览器传入的身份头一律不可信；除登录、租户枚举等明确公开路径外，所有业务请求都必须先经过
+ * IAM 会话解析。签名文件下载使用独立签名校验，因此不进入浏览器 Bearer 会话流程。</p>
+ */
 @Component
 public class GatewayAuthFilter implements GlobalFilter, Ordered {
+    /** 只允许无会话访问的身份入口，新增公开接口时必须经过安全评审后加入。 */
     private static final Set<String> PUBLIC_PATHS = Set.of(
             "/api/v1/auth/tenants", "/api/v1/auth/login", "/api/v1/auth/sso", "/api/v1/auth/oauth/token");
+    /** 为 IAM 系统调用和下游业务请求生成一次性签名。 */
     private final InternalHmac hmac;
+    /** 专用 IAM 会话解析客户端，固定从服务地址配置构造。 */
     private final WebClient iam;
+    /** 解析 IAM 用户数据并序列化共享错误响应。 */
     private final ObjectMapper objectMapper;
     /** IAM 会话解析超时；超时按认证失败处理，避免请求无界等待。 */
     private final Duration iamTimeout;
 
+    /** 注入认证协作者并限制 IAM 等待时间，配置缺失时由容器快速失败。 */
     public GatewayAuthFilter(InternalHmac hmac, WebClient.Builder builder, ObjectMapper objectMapper,
                              @Value("${app.services.iam-service}") String iamUrl,
                              @Value("${app.gateway.iam-timeout-ms:10000}") long iamTimeoutMs) {
@@ -47,6 +57,7 @@ public class GatewayAuthFilter implements GlobalFilter, Ordered {
         this.iamTimeout = Duration.ofMillis(Math.max(1, iamTimeoutMs));
     }
 
+    /** 放行公开入口，否则校验 Bearer 会话；仅 IAM 解析失败会被归一化为 401。 */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
@@ -76,6 +87,7 @@ public class GatewayAuthFilter implements GlobalFilter, Ordered {
                 .onErrorResume(IamResolutionException.class, ex -> unauthorized(exchange));
     }
 
+    /** 解析可信 IAM 身份、剥离客户端认证头并重签下游请求；任何解析失败都拒绝访问。 */
     private Mono<Void> authenticate(ServerWebExchange exchange, GatewayFilterChain chain,
                                     ServerHttpRequest request, String path, String token, String body) {
         try {
@@ -110,6 +122,7 @@ public class GatewayAuthFilter implements GlobalFilter, Ordered {
         }
     }
 
+    /** 输出与下游一致的 401 JSON，并确保响应头与响应体携带同一个 traceId。 */
     private Mono<Void> unauthorized(ServerWebExchange exchange) {
         exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
         exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
@@ -132,6 +145,7 @@ public class GatewayAuthFilter implements GlobalFilter, Ordered {
         return exchange.getResponse().writeWith(Mono.just(buffer));
     }
 
+    /** 在路由过滤器之前完成认证，避免未认证请求触达下游业务。 */
     @Override
     public int getOrder() {
         return -100;

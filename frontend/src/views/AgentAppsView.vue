@@ -39,10 +39,10 @@
 
     <!-- 编辑只修改草稿；发布是独立且受治理的操作。 -->
     <el-drawer v-model="editorVisible" :title="editing ? t('Edit application') : t('New application')" size="560px">
-      <el-form label-position="top" :model="form">
+      <el-form ref="editorFormRef" label-position="top" :model="form" :rules="formRules">
         <div class="form-grid">
-          <el-form-item label="Application name"><el-input v-model="form.app_name" /></el-form-item>
-          <el-form-item label="Application code"><el-input v-model="form.app_code" placeholder="Unique code" /></el-form-item>
+          <el-form-item label="Application name" prop="app_name"><el-input v-model="form.app_name" /></el-form-item>
+          <el-form-item label="Application code" prop="app_code"><el-input v-model="form.app_code" placeholder="Unique code" /></el-form-item>
           <el-form-item label="Type"><el-select v-model="form.app_type" style="width:100%"><el-option label="Assistant" value="ASSISTANT" /><el-option label="Workflow" value="WORKFLOW" /><el-option label="Diagnosis" value="DIAGNOSE" /></el-select></el-form-item>
           <el-form-item label="Model"><el-select v-model="form.model_config_id" style="width:100%"><el-option v-for="model in models" :key="model.model_id" :label="model.model_name" :value="model.model_id" /></el-select></el-form-item>
           <el-form-item label="Memory policy"><el-select v-model="form.memory_policy" style="width:100%"><el-option label="None" value="NONE" /><el-option label="Short-term" value="SHORT" /><el-option label="Long-term" value="LONG" /></el-select></el-form-item>
@@ -78,7 +78,7 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { Grid, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { api } from '../api/http'
@@ -104,6 +104,12 @@ const saving = ref(false)
 // selectedApp 为更新、发布和回滚操作提供 URL 所需的应用 ID。
 const selectedApp = ref<any>(null)
 const form = reactive<Record<string, any>>({})
+// 名称和编码是应用身份的核心字段，必须在提交前显式校验。
+const editorFormRef = ref<FormInstance>()
+const formRules = computed(() => ({
+  app_name: [{ required: true, whitespace: true, message: t('Application name is required'), trigger: 'blur' }],
+  app_code: [{ required: true, whitespace: true, message: t('Application code is required'), trigger: 'blur' }]
+}))
 // 状态 1 是 API 的启用或已发布约定；工具绑定统计排除已删除记录。
 const published = computed(() => apps.value.filter(app => app.status === 1).length)
 const toolBindings = computed(() => bindings.value.filter(item => item.enabled === 1 && item.del_flag === 0).length)
@@ -140,6 +146,9 @@ function openEditor(row?: any) {
 }
 /** 保存草稿后重新加载依赖摘要和模型名称。 */
 async function save() {
+  if (saving.value) return
+  const valid = await editorFormRef.value?.validate().catch(() => false)
+  if (!valid) return
   saving.value = true
   try {
     if (editing.value) await api.put(`/api/v1/resources/apps/${selectedApp.value.app_id}`, { ...form })

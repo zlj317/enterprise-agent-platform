@@ -57,6 +57,56 @@ def expect(method, path, expected=200, **kwargs):
     return payload.get("data") if isinstance(payload, dict) and "data" in payload else payload
 
 
+def stream_agent(path, token, body, headers):
+    """读取 Agent SSE 响应，记录首个事件延迟并返回完整事件序列。"""
+    # SSE 不能走 request() 的整包 JSON 解析，必须保留连接并逐行消费事件帧。
+    request_headers = dict(headers)
+    request_headers.update({
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+    })
+    req = urllib.request.Request(
+        BASE_URL + path,
+        data=json.dumps(body).encode("utf-8"),
+        headers=request_headers,
+        method="POST",
+    )
+    started = time.monotonic()
+    events = []
+    event = "message"
+    data_lines = []
+    first_event_ms = None
+    with urllib.request.urlopen(req, timeout=90) as response:
+        assert response.status == 200
+        assert "text/event-stream" in response.headers.get("Content-Type", "")
+        while True:
+            raw_line = response.readline()
+            if not raw_line:
+                break
+            line = raw_line.decode("utf-8").rstrip("\r\n")
+            # 空行结束一个事件；注释行与 id 行不参与当前基线协议。
+            if not line:
+                if data_lines:
+                    payload = json.loads("\n".join(data_lines))
+                    events.append({"event": event, "payload": payload})
+                    if first_event_ms is None:
+                        first_event_ms = round((time.monotonic() - started) * 1000)
+                event = "message"
+                data_lines = []
+                continue
+            if line.startswith("event:"):
+                event = line[6:].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].removeprefix(" "))
+    # 容忍服务端关闭连接前省略最后一个空行，同时仍要求完整 JSON 载荷。
+    if data_lines:
+        events.append({"event": event, "payload": json.loads("\n".join(data_lines))})
+        if first_event_ms is None:
+            first_event_ms = round((time.monotonic() - started) * 1000)
+    return events, first_event_ms
+
+
 def multipart_files(files):
     """不依赖第三方 HTTP 库，构建符合标准的多部分请求体。"""
     # 使用唯一边界，避免本次请求内容与其他请求的结束标记意外匹配。
@@ -153,6 +203,7 @@ def main():
     summary["quota"] = True
 
     # 为每份文档生成足够文本，让异步解析保持运行，便于验证暂停和恢复。
+    # 本地单体解析速度较快，文本过小会在暂停请求到达前进入终态，因此保留明确的运行时窗口。
     line = (
         "Railway training safety procedure: confirm isolation, verify absence of voltage, "
         "inspect interlock signals, and report unresolved faults to the equipment engineer. "
@@ -160,7 +211,7 @@ def main():
     files = []
     prefix = f"smoke-{run_key[:10]}"
     for index in range(16):
-        content = (f"Document {index} for {run_key}.\n" + line * 1200).encode("utf-8")
+        content = (f"Document {index} for {run_key}.\n" + line * 3000).encode("utf-8")
         files.append((f"{prefix}-{index}.txt", content))
     raw, content_type = multipart_files(files)
     # 单次幂等批量上传创建可持久化的任务，后续可独立控制该任务。
@@ -194,7 +245,7 @@ def main():
         active = [item for item in documents if item.get("parse_status") in ("PARSING", "INDEXING")]
         return None if active else documents
 
-    documents = wait_for(parsing_stopped, timeout=15, description="paused document parsing")
+    documents = wait_for(parsing_stopped, timeout=30, description="paused document parsing")
     assert len(documents) == len(files)
     assert all(str(item.get("task_id")) == str(task_id) for item in documents)
 
@@ -217,20 +268,26 @@ def main():
     assert all(item["parse_status"] == "READY" for item in finished["documents"])
     summary["workflow"] = {"taskId": task_id, "documents": len(files), "state": finished["state"]}
 
-    expect(
+    # 取消检查使用本次新建的大文档任务，避免重复运行时修改共享种子任务 14001 的状态。
+    cancel_raw, cancel_content_type = multipart_files([
+        (f"{prefix}-cancel.txt", (f"Cancellation task for {run_key}.\n" + line * 20000).encode("utf-8"))
+    ])
+    cancel_upload = expect(
         "POST",
-        "/api/v1/workflows/14001/pause",
+        "/api/v1/kb/datasets/10001/documents",
         token=admin_token,
-        headers={"Idempotency-Key": "smoke-seed-pause-" + run_key},
+        raw=cancel_raw,
+        content_type=cancel_content_type,
+        headers={"Idempotency-Key": "smoke-cancel-upload-" + run_key},
     )
     cancelled = expect(
         "POST",
-        "/api/v1/workflows/14001/cancel",
+        f"/api/v1/workflows/{cancel_upload['taskId']}/cancel",
         token=admin_token,
-        headers={"Idempotency-Key": "smoke-seed-cancel-" + run_key},
+        headers={"Idempotency-Key": "smoke-cancel-" + run_key},
     )
     assert cancelled["state"] == "CANCELLED"
-    summary["workflowCancel"] = True
+    summary["workflowCancel"] = {"taskId": cancel_upload["taskId"], "state": cancelled["state"]}
 
     # 创建运行时传入不存在的会话必须返回 404，不能产生孤立消息。
     missing_session_status, _ = request(
@@ -273,6 +330,40 @@ def main():
         "citations": len(run["citations"]),
         "messages": len(messages),
         "idempotent": True,
+    }
+
+    # 使用与浏览器相同的 sessionId 和幂等头验证 SSE，避免只在非流式接口通过。
+    stream_session = expect(
+        "POST",
+        "/api/v1/agent/sessions",
+        token=admin_token,
+        body={"appId": 8001, "title": "SSE smoke conversation"},
+        headers={"Idempotency-Key": "smoke-stream-session-" + run_key},
+    )
+    stream_events, first_event_ms = stream_agent(
+        "/api/v1/agent/runs/stream",
+        admin_token,
+        {
+            "appId": 8001,
+            "sessionId": stream_session["session_id"],
+            "question": "受电弓升弓前必须完成哪些安全检查？",
+        },
+        {"Idempotency-Key": "smoke-stream-" + run_key},
+    )
+    event_names = [item["event"] for item in stream_events]
+    assert "answer" in event_names and "done" in event_names, event_names
+    assert first_event_ms is not None and first_event_ms < 30000, first_event_ms
+    stream_messages = expect(
+        "GET",
+        f"/api/v1/agent/sessions/{stream_session['session_id']}/messages",
+        token=admin_token,
+    )
+    assert len(stream_messages) == 2, stream_messages
+    summary["agentStream"] = {
+        "sessionId": stream_session["session_id"],
+        "firstEventMs": first_event_ms,
+        "events": event_names,
+        "messages": len(stream_messages),
     }
 
     # 所有前置写入完成后，重新计算整个租户的审计链。

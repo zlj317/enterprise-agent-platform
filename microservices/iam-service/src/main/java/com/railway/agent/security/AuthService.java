@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -58,7 +59,9 @@ public class AuthService implements AuthOperations {
             throw ApiException.unauthorized("Invalid username or password");
         }
         Map<String, Object> row = users.get(0);
-        if (row.get("locked_until") instanceof LocalDateTime locked && locked.isAfter(LocalDateTime.now())) {
+        // 不同 JDBC 驱动可能返回 Timestamp 或 LocalDateTime，统一转为绝对时间再比较，避免锁定策略失效。
+        Instant accountLockedUntil = instant(row.get("locked_until"));
+        if (accountLockedUntil != null && accountLockedUntil.isAfter(Instant.now())) {
             throw ApiException.forbidden("Account is temporarily locked. Try again later.");
         }
         if (!"1".equals(String.valueOf(row.get("status")))) {
@@ -66,7 +69,9 @@ public class AuthService implements AuthOperations {
         }
         if (!passwordEncoder.matches(request.password(), String.valueOf(row.get("password")))) {
             int attempts = ((Number) row.getOrDefault("login_fail_count", 0)).intValue() + 1;
-            LocalDateTime lockedUntil = attempts >= maxAttempts ? LocalDateTime.now().plusMinutes(lockMinutes) : null;
+            // 锁定时间与会话过期时间统一按 UTC 存储，避免服务器时区影响安全判定。
+            LocalDateTime lockedUntil = attempts >= maxAttempts
+                    ? LocalDateTime.ofInstant(Instant.now().plusSeconds(lockMinutes * 60L), ZoneOffset.UTC) : null;
             jdbc.update("UPDATE sys_user SET login_fail_count=?, locked_until=? WHERE user_id=?", attempts, lockedUntil, row.get("user_id"));
             audit.recordSystem(tenantId, "LOGIN_FAILED", "USER", request.username(), Map.of("attempts", attempts));
             throw ApiException.unauthorized(attempts >= maxAttempts ? "Too many failed attempts. Account locked for " + lockMinutes + " minutes." : "Invalid username or password");
@@ -123,7 +128,8 @@ public class AuthService implements AuthOperations {
             return null;
         }
         Map<String, Object> row = rows.get(0);
-        Instant expires = ((LocalDateTime) row.get("expires_at")).toInstant(ZoneOffset.UTC);
+        // 会话时间按 UTC 持久化；兼容各数据库驱动返回的 JDBC 时间类型。
+        Instant expires = instant(row.get("expires_at"));
         if (expires.isBefore(Instant.now())) {
             jdbc.update("UPDATE sys_auth_session SET del_flag=1,update_time=? WHERE token_hash=?", LocalDateTime.now(), hash(token));
             return null;
@@ -195,6 +201,24 @@ public class AuthService implements AuthOperations {
         } catch (Exception ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    /** 将 JDBC 时间值统一转为 UTC 绝对时间；无时区 LocalDateTime 按项目约定的 UTC 解释。 */
+    private Instant instant(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Timestamp timestamp) {
+            // TIMESTAMP 字段按 UTC 年月日写入，避免 JVM 默认时区再次偏移会话过期时间。
+            return timestamp.toLocalDateTime().toInstant(ZoneOffset.UTC);
+        }
+        if (value instanceof LocalDateTime dateTime) {
+            return dateTime.toInstant(ZoneOffset.UTC);
+        }
+        if (value instanceof Instant instant) {
+            return instant;
+        }
+        throw new IllegalStateException("Unsupported JDBC timestamp type: " + value.getClass().getName());
     }
 
     private String normalizeScope(String scope) {

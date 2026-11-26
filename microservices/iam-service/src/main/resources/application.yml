@@ -14,6 +14,8 @@ server:
   address: 0.0.0.0
 
 app:
+  # 仅本地演示库修复时显式开启；开启后 IAM 会在初始化前清空 H2 对象并重新装载权威演示数据。
+  demo-reset: ${APP_DEMO_RESET:false}
   # IAM 暴露认证领域组件，并通过通用资源接口管理本服务拥有的表。
   features:
     auth: true

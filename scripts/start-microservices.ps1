@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([switch]$SkipBuild)
+param(
+    [switch]$SkipBuild,
+    [switch]$SkipFrontend
+)
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -82,7 +85,8 @@ $env:APP_UPLOAD_DIR = Join-Path $Root 'data/uploads'
 $env:UPLOAD_DIR = Join-Path $Root 'data/uploads'
 $env:RAG_SIDECAR_URL = 'http://127.0.0.1:8010'
 $env:RAG_SIDECAR_ENABLED = 'true'
-$env:CORS_ALLOWED_ORIGINS = 'http://localhost:5173,http://127.0.0.1:5173'
+# 5174 用于与单体版前端并行验证微服务版，生产环境应仅保留实际域名。
+$env:CORS_ALLOWED_ORIGINS = 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174'
 $env:IAM_SERVICE_URL = 'http://127.0.0.1:9011'
 $env:AGENT_CORE_URL = 'http://127.0.0.1:9012'
 $env:MCP_BUS_URL = 'http://127.0.0.1:9013'
@@ -114,8 +118,13 @@ foreach ($service in $services) {
     Start-LocalProcess $service.Name 'java' @('-jar', $jar) (Join-Path $Root "microservices/$($service.Name)") `
         "http://127.0.0.1:$($service.Port)/actuator/health"
 }
-Start-LocalProcess 'frontend' 'pnpm.cmd' @('--dir', (Join-Path $Root 'frontend'), 'dev', '--port', '5173') `
-    $Root 'http://127.0.0.1:5173/'
+# 可复用已运行的前端实例；仅后端联调时跳过前端，避免与单体版 Vite 端口冲突。
+if (-not $SkipFrontend) {
+    # 微服务版浏览器请求必须经过 9000 网关，而不是 Vite 默认的单体版 8080 端口。
+    $env:BACKEND_URL = 'http://127.0.0.1:9000'
+    Start-LocalProcess 'frontend' 'pnpm.cmd' @('--dir', (Join-Path $Root 'frontend'), 'dev', '--port', '5173') `
+        $Root 'http://127.0.0.1:5173/'
+}
 
 Write-Host 'Microservice edition started:'
 Write-Host '  Frontend: http://127.0.0.1:5173'

@@ -98,6 +98,7 @@ import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, Bell, Cpu, Menu, OfficeBuilding } from '@element-plus/icons-vue'
 import PreferenceControls from '../components/PreferenceControls.vue'
+import StatusTag from '../components/StatusTag.vue'
 import { api } from '../api/http'
 import { useAuthStore } from '../stores/auth'
 

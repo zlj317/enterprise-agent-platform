@@ -36,7 +36,7 @@
         <h3 class="section-title mt-24">Attention required</h3>
         <div class="health-list">
           <div v-for="alert in data.alerts" :key="alert.type" class="health-row">
-            <span>{{ translateText(alert.title) }}</span><el-tag :type="alert.level === 'warning' ? 'warning' : 'info'" effect="plain" size="small">{{ alert.metric_value }}</el-tag>
+            <span>{{ t(alertTitle(alert)) }}</span><el-tag :type="alert.level === 'warning' ? 'warning' : 'info'" effect="plain" size="small">{{ alert.metric_value }}</el-tag>
           </div>
           <div v-if="!data.alerts?.length" class="empty-state">No active alerts</div>
         </div>
@@ -84,6 +84,8 @@ let rankingChart: echarts.ECharts | null = null
 // 提供默认空结构，确保首次 API 响应返回前模板也能安全渲染。
 const data = reactive<any>({ stats: {}, trend: [], ranking: [], alerts: [], systemHealth: {} })
 const healthLabels: Record<string, string> = { api: 'API gateway', database: 'Database', modelGateway: 'Model gateway', mcpHub: 'MCP hub', rag: 'RAG sidecar' }
+// 后端标题是中文展示值；稳定的 type 才适合作为双语界面的契约。
+const alertLabels: Record<string, string> = { approval: 'Pending approvals', risk: 'Risk detections', task: 'Long-running tasks' }
 // 静态快捷入口与主导航一致，但更强调常用初始化流程。
 const quickActions = [
   { path: '/apps', label: 'Create an Agent', description: 'Configure models, prompts, and tools', icon: 'Grid' },
@@ -111,6 +113,10 @@ function alpha(hex: string, opacity: number) {
   const expanded = value.length === 3 ? value.split('').map(char => char + char).join('') : value
   const numeric = Number.parseInt(expanded, 16)
   return `rgba(${(numeric >> 16) & 255}, ${(numeric >> 8) & 255}, ${numeric & 255}, ${opacity})`
+}
+/** 优先按告警类型本地化，未知类型保留服务端提供的展示文本。 */
+function alertTitle(alert: any) {
+  return alertLabels[alert.type] || translateText(String(alert.title || ''))
 }
 /** 将可空 API 数值转换为有限的展示值。 */
 function number(value: any) { return Number(value || 0) }

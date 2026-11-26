@@ -71,6 +71,12 @@ app:
     token-ttl-hours: 12
     max-login-attempts: 5
     lock-minutes: 15
+  executor:
+    # SSE、知识文档解析和离线评测共用此有界线程池；队列满时快速失败而不是无限排队。
+    core-pool-size: ${EXECUTOR_CORE_POOL_SIZE:16}
+    max-pool-size: ${EXECUTOR_MAX_POOL_SIZE:64}
+    queue-capacity: ${EXECUTOR_QUEUE_CAPACITY:200}
+    keep-alive-seconds: ${EXECUTOR_KEEP_ALIVE_SECONDS:60}
   runtime:
     # 硬性边界防止 Agent 工具循环、Token 消耗和阻塞线程数量无限制增长。
     max-iterations: ${AGENT_MAX_ITERATIONS:6}

@@ -46,7 +46,7 @@ public class DashboardRepository {
     /** 返回租户应用运行排行，供 Service 补充跨服务 Token 数据。 */
     public List<Map<String, Object>> appRanking(long tenantId) {
         return jdbc.queryForList("""
-                SELECT app_id,app_name,COUNT(run_id) runs FROM agt_app
+                SELECT agt_app.app_id AS app_id,agt_app.app_name AS app_name,COUNT(agt_run.run_id) AS runs FROM agt_app
                 LEFT JOIN agt_run ON agt_run.app_id=agt_app.app_id AND agt_run.del_flag=0
                 WHERE agt_app.tenant_id=? AND agt_app.del_flag=0
                 GROUP BY agt_app.app_id,agt_app.app_name ORDER BY runs DESC

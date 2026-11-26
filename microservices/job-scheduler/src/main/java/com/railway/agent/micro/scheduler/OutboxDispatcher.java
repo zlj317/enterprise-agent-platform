@@ -14,17 +14,24 @@ import java.util.Map;
 /** 扫描 outbox 并至少一次投递；消费者按 eventId 去重，失败采用指数退避。 */
 @Component
 public class OutboxDispatcher {
+    /** 事件状态、重试时间和保留期清理均通过参数化 SQL 持久化。 */
     private final JdbcTemplate jdbc;
+    /** 内部客户端按事件租户签发系统身份，并传播统一 traceId。 */
     private final SignedInternalClient internal;
+    /** 将 outbox 中的 JSON 字符串还原为下游事件契约。 */
     private final ObjectMapper objectMapper;
+    /** 单轮扫描的事件数上限，避免一次调度占用过长时间。 */
     private final int batchSize;
+    /** 指数退避的最大失败次数；达到后事件进入 FAILED 终态。 */
     private final int maxRetries;
     /** 重试采用指数退避；上限用于避免下游长时间不可用时产生过大的下次执行间隔。 */
     private final long retryBaseSeconds;
+    /** 指数退避的时间上限，构造时保证不小于基础间隔。 */
     private final long retryMaxSeconds;
     /** 已发布事件的软删除保留期；消费去重记录不受该清理策略影响。 */
     private final long retentionDays;
 
+    /** 注入持久化与内部调用能力，并把所有调度参数限制在安全可用范围。 */
     public OutboxDispatcher(JdbcTemplate jdbc, SignedInternalClient internal, ObjectMapper objectMapper,
                             @Value("${app.scheduler.batch-size:50}") int batchSize,
                             @Value("${app.scheduler.max-retries:10}") int maxRetries,
@@ -41,6 +48,7 @@ public class OutboxDispatcher {
         this.retentionDays = Math.max(1, retentionDays);
     }
 
+    /** 按到期时间扫描有限批次 NEW 事件；单条事件失败不会中断本轮其他投递。 */
     @Scheduled(initialDelayString = "${app.scheduler.initial-delay-ms:5000}",
             fixedDelayString = "${app.scheduler.poll-interval-ms:5000}")
     public void dispatch() {
@@ -60,6 +68,7 @@ public class OutboxDispatcher {
                 """, LocalDateTime.now().minusDays(retentionDays));
     }
 
+    /** 投递一条事件，并在成功后条件更新状态；失败时按配置推进重试或进入终态。 */
     private void deliver(Map<String, Object> event) {
         long eventId = ((Number) event.get("event_id")).longValue();
         long tenantId = ((Number) event.get("tenant_id")).longValue();

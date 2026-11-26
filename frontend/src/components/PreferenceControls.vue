@@ -25,14 +25,16 @@
 
 <script setup lang="ts">
 /** 登录页和主布局共用的语言、主题切换控件。 */
+import { computed } from 'vue'
 import { Moon, Sunny, Switch } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { usePreferencesStore, type AppLocale, type AppTheme } from '../stores/preferences'
 
 const { t } = useI18n()
 const preferences = usePreferencesStore()
-const locale = preferences.locale
-const theme = preferences.theme
+// Pinia 会解包 store 上的 ref；计算属性保证切换后按钮和禁用状态立即更新。
+const locale = computed(() => preferences.locale)
+const theme = computed(() => preferences.theme)
 
 function changeLocale(value: AppLocale) {
   preferences.setLocale(value)

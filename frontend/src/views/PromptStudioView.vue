@@ -72,7 +72,7 @@
 
         <!-- 片段是独立治理、可复用的提示词组件。 -->
         <el-tab-pane label="Fragments" name="fragments">
-          <div class="toolbar"><div><h3 style="margin:0">Reusable prompt fragments</h3><span class="muted" style="font-size:12px">Render modular safety, citation, and few-shot components.</span></div><el-button type="primary" :icon="Plus" @click="openFragment">New fragment</el-button></div>
+          <div class="toolbar"><div><h3 style="margin:0">Reusable prompt fragments</h3><span class="muted" style="font-size:12px">Render modular safety, citation, and few-shot components.</span></div><el-button type="primary" :icon="Plus" @click="openFragment()">New fragment</el-button></div>
           <el-table :data="fragments" stripe>
             <el-table-column prop="name" label="Fragment" min-width="180" />
             <el-table-column prop="fragment_code" label="Code" width="180" />
@@ -85,7 +85,7 @@
 
         <!-- 流量比例和评分仅作为元数据；生产流量路由仍需接入 Agent 运行时。 -->
         <el-tab-pane label="A/B experiments" name="experiments">
-          <div class="toolbar"><div><h3 style="margin:0">Prompt experiments</h3><span class="muted" style="font-size:12px">Compare prompt versions and record the winning variant.</span></div><el-button type="primary" :icon="Plus" @click="openExperiment">New experiment</el-button></div>
+          <div class="toolbar"><div><h3 style="margin:0">Prompt experiments</h3><span class="muted" style="font-size:12px">Compare prompt versions and record the winning variant.</span></div><el-button type="primary" :icon="Plus" @click="openExperiment()">New experiment</el-button></div>
           <el-table :data="experiments" stripe>
             <el-table-column prop="name" label="Experiment" min-width="190" />
             <el-table-column prop="metric" label="Metric" width="130" />

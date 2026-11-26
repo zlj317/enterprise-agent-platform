@@ -39,7 +39,7 @@ async function parseResponse(response: Response) {
 }
 
 /** 生成写入请求的幂等键，优先使用浏览器加密安全的 UUID 实现。 */
-function idempotencyKey() {
+export function idempotencyKey() {
   // 时间戳与随机数兜底用于兼容旧浏览器或不支持 randomUUID 的非安全本地上下文。
   return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`
 }

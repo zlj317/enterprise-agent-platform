@@ -22,6 +22,7 @@
         <div class="flex-between"><div><h3 style="margin:0">Semantic recall test</h3><span class="muted" style="font-size:12px">Check which memories are selected for a question.</span></div><el-icon :size="24"><Search /></el-icon></div>
         <el-input v-model="searchQuery" type="textarea" :rows="3" class="mt-16" :placeholder="t('e.g., Which benches and troubleshooting preferences do I usually use?')" @keyup.ctrl.enter="search" />
         <div class="flex-between mt-16"><el-select v-model="appFilter" clearable placeholder="All applications" style="width:200px"><el-option v-for="app in apps" :key="app.app_id" :label="app.app_name" :value="app.app_id" /></el-select><el-button type="primary" :loading="searching" @click="search">Test recall</el-button></div>
+        <div v-if="searchCompleted && !searchResults.length" class="empty-state mt-16">{{ t('No matching memories found') }}</div>
         <div v-if="searchResults.length" class="mt-16">
           <div v-for="result in searchResults" :key="result.memory_id" class="memory-result">
             <div class="flex-between"><StatusTag :value="result.memory_type" /><span class="muted">{{ translateKey('Score {score}', { score: percent(result.score) }) }}</span></div>
@@ -83,6 +84,8 @@ const apps = ref<any[]>([])
 const memories = ref<any[]>([])
 const summary = ref<any>({ total:0, byType:[] })
 const searchResults = ref<any[]>([])
+// 区分尚未搜索与搜索完成但无命中，避免空白区域被误解为请求未执行。
+const searchCompleted = ref(false)
 // 预置查询用于演示记忆召回；未编辑时随界面语言同步。
 const defaultQuery = computed(() => t('Which benches and troubleshooting preferences do I usually use?'))
 const searchQuery = ref(defaultQuery.value)
@@ -124,7 +127,11 @@ async function loadMemories() {
 /** 询问后端对于测试问题会召回哪些作用域内记忆。 */
 async function search() {
   searching.value = true
-  try { searchResults.value = await api.get('/api/v1/memory/search', { query:searchQuery.value, appId:appFilter.value, topK:5 }) }
+  searchCompleted.value = false
+  try {
+    searchResults.value = await api.get('/api/v1/memory/search', { query:searchQuery.value, appId:appFilter.value, topK:5 })
+    searchCompleted.value = true
+  }
   catch (error: any) { ElMessage.error(error.message) } finally { searching.value = false }
 }
 /** 清除表单旧键，并为新记忆应用安全默认值。 */

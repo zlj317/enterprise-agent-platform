@@ -70,7 +70,7 @@
             </div>
           </div>
           <div v-for="message in messages" :key="message.localId || message.msg_id" class="message-row" :class="message.role === 'USER' ? 'user' : 'assistant'">
-            <div class="message-avatar"><el-icon v-if="message.role !== 'USER'"><Cpu /></el-icon><span v-else>ME</span></div>
+            <div class="message-avatar"><el-icon v-if="message.role !== 'USER'"><Cpu /></el-icon><span v-else>{{ t('You') }}</span></div>
             <div class="message-body">
               <!-- MarkdownIt 配置 html:false，模型输出不能注入任意 HTML。 -->
               <div class="message-bubble" v-html="renderMarkdown(message.content)"></div>
@@ -113,12 +113,12 @@
  * 后端当前发送检索、工具、模型和回答等生命周期阶段，而不是 Token 增量。
  * 客户端尚未实现 Last-Event-ID 回放或 Redis Streams 恢复；网络中断后需重新发起运行。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { ChatDotRound, CircleCheck, Close, Cpu, Delete, Loading, Plus, Promotion, Refresh, Select } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
-import { api } from '../api/http'
+import { api, idempotencyKey } from '../api/http'
 import { currentLocale, localizeMessage, translateKey, translateText } from '../i18n'
 import PageHeader from '../components/PageHeader.vue'
 
@@ -149,9 +149,11 @@ const promptSuggestions = computed(() => [
   { title: 'Brake inspection', description: 'Review brake procedure', text: 'What are the brake inspection and brake-release fault procedures?', icon: 'SetUp' }
 ].map(prompt => ({ ...prompt, title: t(prompt.title), description: t(prompt.description), text: t(prompt.text) })))
 
-/** 渲染模型 Markdown，并将数字引用标记 [1] 转换为上标。 */
+/** 渲染模型 Markdown，并在安全转义后把受控数字引用标记转换为上标。 */
 function renderMarkdown(content: string) {
-  return markdown.render(String(content || '').replace(/\[(\d+)\]/g, '<sup>[$1]</sup>'))
+  // html:false 会转义直接插入的 sup；先改为纯文本标记，渲染后再替换为固定 HTML 片段。
+  const marked = String(content || '').replace(/\[(\d+)\]/g, '[[citation:$1]]')
+  return markdown.render(marked).replace(/\[\[citation:(\d+)\]\]/g, '<sup>[$1]</sup>')
 }
 /** 兼容已解析的引用数组和持久化层返回的 JSON 文本。 */
 function parseCitations(raw: any) {
@@ -233,7 +235,8 @@ async function send() {
   question.value = ''
   // 服务端返回消息 ID 前，以本地 ID 保持 Vue 列表键稳定。
   const userMessage = { localId: `user-${Date.now()}`, role: 'USER', content: text }
-  const assistantMessage = { localId: `assistant-${Date.now()}`, role: 'ASSISTANT', content: '', citations: [], stage: t('Creating secure session…') }
+  // 助手消息必须在入列前创建响应式代理，后续阶段和答案更新才能触发视图刷新。
+  const assistantMessage = reactive({ localId: `assistant-${Date.now()}`, role: 'ASSISTANT', content: '', citations: [], stage: t('Creating secure session…') })
   messages.value.push(userMessage, assistantMessage)
   await scrollMessages()
   // 通用 JSON 封装不暴露原始流，因此在此单独读取 Token。
@@ -248,10 +251,15 @@ async function send() {
       activeSessionId.value = session.session_id
       await loadSessions()
     }
+    // 会话已创建后更新阶段，避免耗时运行仍显示“正在创建安全会话”。
+    assistantMessage.stage = t('Starting governed run…')
+    // 给阶段标签保留短暂可见时间，快速演示模型也不会跳过反馈；避免依赖隐藏标签页不触发的 rAF。
+    await nextTick()
+    await new Promise<void>(resolve => setTimeout(resolve, 500))
     // EventSource 不能发送 Authorization 请求头，因此改用 fetch 读取响应流。
     const response = await fetch(`${baseUrl}/api/v1/agent/runs/stream`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Accept-Language': currentLocale() },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Accept-Language': currentLocale(), 'Idempotency-Key': idempotencyKey() },
       body: JSON.stringify({ appId: selectedAppId.value, sessionId: activeSessionId.value, question: text }),
       signal: streamController.signal
     })
@@ -271,11 +279,13 @@ async function send() {
       if (done) break
       // 追加解码内容，只处理以空行分隔的完整帧，并保留末尾不完整数据。
       buffer += decoder.decode(value, { stream: true })
-      const frames = buffer.split('\n\n')
+      // SSE 允许 CRLF 或 LF 分隔，代理和网络层可能改写换行符。
+      const frames = buffer.split(/\r?\n\r?\n/)
       buffer = frames.pop() || ''
       for (const frame of frames) handleEvent(frame, assistantMessage)
     }
-    // 兼容服务端未发送末尾空行直接关闭连接的情况，最后再解析一次残留帧。
+    // 刷新 TextDecoder 的末尾字节，再兼容服务端未发送末尾空行的响应。
+    buffer += decoder.decode()
     if (buffer.trim()) handleEvent(buffer, assistantMessage)
     const saved = await api.get(`/api/v1/agent/sessions/${activeSessionId.value}/messages`)
     messages.value = saved.map((message: any) => ({ ...message, localId: message.msg_id }))
@@ -291,24 +301,28 @@ async function send() {
   } finally {
     streaming.value = false
     streamController = null
+    // 主动停止或异常结束后也刷新计数，不把过期的 0 messages 留在会话列表。
+    if (activeSessionId.value) await loadSessions()
     await scrollMessages()
   }
 }
 /** 解析单个 SSE 帧，并将后端生命周期事件映射到乐观助手消息行。 */
 function handleEvent(frame: string, target: any) {
   let event = 'message'
-  let data = ''
-  // 忽略注释和 id 字段；基线协议只需处理 event 与 data 行。
-  frame.split('\n').forEach(line => {
+  const dataLines: string[] = []
+  // 忽略注释和 id 字段；多行 data 按 SSE 规范以换行重新拼接。
+  frame.split(/\r?\n/).forEach(line => {
     if (line.startsWith('event:')) event = line.slice(6).trim()
-    if (line.startsWith('data:')) data += line.slice(5).trim()
+    if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
   })
+  const data = dataLines.join('\n')
   // 心跳帧或畸形的空帧没有可执行载荷，直接跳过。
   if (!data) return
   let payload: any
   try { payload = JSON.parse(data) } catch { payload = { message: data } }
   // 阶段标签用于解释后端进度；浏览器不伪造任何 Token 增量。
   const stages: Record<string, string> = {
+    run_started: t('Starting governed run…'),
     input_accepted: t('Safety checks passed · Retrieving knowledge…'),
     retrieval_completed: t('Knowledge retrieved · Checking tools and memory…'),
     tool_started: translateKey('Calling {tool}…', { tool: payload.tool }),

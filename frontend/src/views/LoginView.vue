@@ -7,7 +7,7 @@
         Railway Agent Platform
       </div>
       <div>
-        <h1 class="login-headline">{{ t('Enterprise intelligence for') }} <em>{{ t('railway training.') }}</em></h1>
+        <h1 class="login-headline">{{ t('Enterprise intelligence for') }}<em>{{ t('railway training.') }}</em></h1>
         <p class="login-copy">Build, govern, and operate domain-specific Agents with secure RAG, MCP tools, model routing, evaluations, and complete auditability.</p>
       </div>
       <div class="login-features">
@@ -23,7 +23,7 @@
         <h2>Welcome back</h2>
         <p>Sign in to the railway enterprise Agent console.</p>
         <!-- 阻止表单原生提交，使按 Enter 与点击按钮走同一异步登录流程。 -->
-        <el-form label-position="top" :model="form" :rules="rules" @submit.prevent="submit">
+        <el-form ref="formRef" label-position="top" :model="form" :rules="rules" @submit.prevent="submit">
           <el-form-item label="Tenant ID" prop="tenantId">
             <el-input-number v-model="form.tenantId" :min="1" style="width: 100%" />
           </el-form-item>
@@ -31,7 +31,7 @@
             <el-input v-model="form.username" size="large" placeholder="Enter your username" :prefix-icon="User" />
           </el-form-item>
           <el-form-item label="Password" prop="password">
-            <el-input v-model="form.password" size="large" type="password" show-password placeholder="Enter your password" :prefix-icon="Lock" @keyup.enter="submit" />
+            <el-input v-model="form.password" size="large" type="password" show-password placeholder="Enter your password" :prefix-icon="Lock" />
           </el-form-item>
           <el-button class="login-submit" type="primary" size="large" :loading="loading" @click="submit">Sign in to console</el-button>
         </el-form>
@@ -63,7 +63,7 @@
 /** 密码与演示 SSO 登录入口，认证结果统一写入共享认证状态仓库。 */
 import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type FormInstance } from 'element-plus'
 import { CircleCheck, Lock, User } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import PreferenceControls from '../components/PreferenceControls.vue'
@@ -76,9 +76,12 @@ const auth = useAuthStore()
 const router = useRouter()
 // 密码和 SSO 请求共用一个加载标志，避免用户同时提交两种登录方式。
 const loading = ref(false)
+// 登录表单在调用认证接口前先完成本地必填校验。
+const formRef = ref<FormInstance>()
 // 默认填入内置演示租户和账户，便于首次启动直接体验。
 const form = reactive({ tenantId: 1001, username: 'admin', password: 'Admin@123' })
 const rules = computed(() => ({
+  tenantId: [{ required: true, message: t('Tenant ID is required'), trigger: 'blur' }],
   username: [{ required: true, message: t('Username is required'), trigger: 'blur' }],
   password: [{ required: true, message: t('Password is required'), trigger: 'blur' }]
 }))
@@ -97,6 +100,9 @@ function fill(account: any) {
 }
 /** 使用租户、用户名和密码认证，成功后进入控制台。 */
 async function submit() {
+  if (loading.value) return
+  const valid = await formRef.value?.validate().catch(() => false)
+  if (!valid) return
   loading.value = true
   try {
     await auth.login({ ...form })
@@ -121,3 +127,8 @@ async function sso(code: string) {
   }
 }
 </script>
+
+<style scoped>
+/* 英文片段之间保留词间空格；中文标题不插入可见空白。 */
+html[lang="en"] .login-headline em { margin-inline-start: 0.25em; }
+</style>
