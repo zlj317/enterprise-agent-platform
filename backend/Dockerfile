@@ -1,11 +1,11 @@
 # 构建阶段解析并测试依赖，然后打包可执行的 Spring Boot JAR。
 FROM maven:3.9.9-eclipse-temurin-17 AS build
 WORKDIR /build
-# 在复制频繁变更的源码前缓存依赖解析结果。
-COPY pom.xml .
-RUN mvn -B -DskipTests dependency:go-offline
-COPY src ./src
-RUN mvn -B -DskipTests package
+# 构建上下文是仓库根目录；先安装共享契约，再打包单体应用。
+COPY platform-common ./platform-common
+COPY backend ./backend
+RUN mvn -B -f platform-common/pom.xml -DskipTests install \
+    && mvn -B -f backend/pom.xml -DskipTests package
 
 # 运行阶段仅包含 JRE 和应用产物，不包含 Maven 或源码。
 FROM eclipse-temurin:17-jre
@@ -14,7 +14,7 @@ ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"
 WORKDIR /app
 # 使用固定非 root 用户运行，并预先创建可写的上传目录。
 RUN useradd --create-home --uid 10001 appuser && mkdir -p /app/data/uploads && chown -R appuser:appuser /app
-COPY --from=build /build/target/enterprise-agent-platform-1.0.0.jar app.jar
+COPY --from=build /build/backend/target/enterprise-agent-platform-1.0.0.jar app.jar
 # 启动 Java 前放弃 root 权限；8080 是内部 HTTP 与 SSE 端口。
 USER appuser
 EXPOSE 8080

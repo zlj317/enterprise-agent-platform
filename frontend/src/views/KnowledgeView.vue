@@ -46,7 +46,7 @@
 
         <el-card class="tabs-card">
           <div class="flex-between mb-18">
-            <div><h2 style="margin:0">{{ selectedDataset.name }}</h2><p class="muted" style="margin:6px 0 0;font-size:12px">{{ selectedDataset.dataset_code }} · {{ selectedDataset.embedding_model }} · {{ selectedDataset.chunk_strategy }}</p></div>
+            <div><h2 style="margin:0">{{ selectedDataset.name }}</h2><p class="muted" style="margin:6px 0 0;font-size:12px">{{ selectedDataset.dataset_code }} · {{ selectedDataset.embedding_model }} · {{ translateKey(selectedDataset.chunk_strategy) }}</p></div>
             <el-button text type="danger" @click="deleteDataset">Delete dataset</el-button>
           </div>
           <el-tabs v-model="tab">

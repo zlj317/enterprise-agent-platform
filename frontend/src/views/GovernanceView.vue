@@ -192,7 +192,7 @@ async function verifyAudit() { verifying.value = true; try { verification.value 
 async function exportAudit() { try { await downloadFile('/api/v1/governance/audit/export', 'audit-log.csv') } catch (error: any) { ElMessage.error(error.message) } }
 /** 要求填写审批意见，并以受治理状态流转提交通过或拒绝。 */
 async function decide(row: any, action: string) {
-  try { const result = await ElMessageBox.prompt(t('Add a review comment.'), translateKey('{action} approval', { action: t(action) }), { inputPlaceholder:t('Review comment') }); await api.post(`/api/v1/governance/approvals/${row.approval_id}/decision`, { action, comment:result }); ElMessage.success(t('Approval processed')) }
+  try { const result = await ElMessageBox.prompt('Add a review comment.', translateKey('{action} approval', { action: t(action) }), { inputPlaceholder:'Review comment' }); await api.post(`/api/v1/governance/approvals/${row.approval_id}/decision`, { action, comment:result }); ElMessage.success(t('Approval processed')) }
   catch (error: any) { if (error !== 'cancel') ElMessage.error(error.message) }
 }
 /** 加载近三十天用量和当前配额，然后更新可视化圆环。 */

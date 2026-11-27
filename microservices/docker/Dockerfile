@@ -2,12 +2,11 @@
 FROM maven:3.9.9-eclipse-temurin-17 AS build
 WORKDIR /build
 ARG SERVICE
-# 源码复用构建需要共享模块、微服务 reactor 与单体领域源码。
-COPY pom.xml ./
+# 镜像构建先安装共享契约，再构建目标微服务及 reactor 内依赖，不依赖宿主机 Maven 仓库。
 COPY platform-common ./platform-common
 COPY microservices ./microservices
-COPY backend ./backend
 RUN test -n "$SERVICE" \
+    && mvn -B -f platform-common/pom.xml -DskipTests install \
     && mvn -B -f microservices/pom.xml -pl "$SERVICE" -am -DskipTests package
 
 FROM eclipse-temurin:17-jre

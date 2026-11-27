@@ -1,5 +1,16 @@
 import { watch } from 'vue'
-import { i18n, translateText } from './index'
+import { i18n, translateFeedbackText, translateText } from './index'
+
+/** 通知和命令式消息框脱离 Vue 响应式更新，需要单独启用可逆翻译。 */
+function isFeedbackNode(node: Node) {
+  const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element
+  return Boolean(element?.closest('.el-message, .el-message-box, .el-notification'))
+}
+
+/** 按节点上下文选择翻译策略，业务正文始终不执行反向恢复。 */
+function translateForNode(value: string, node: Node) {
+  return isFeedbackNode(node) ? translateFeedbackText(value) : translateText(value)
+}
 
 /** 已扫描文本的英文原文与最后一次输出，用于 Vue 更新和语言切换时恢复。 */
 const textSources = new WeakMap<Text, { source: string; output: string }>()
@@ -24,7 +35,7 @@ function scanText(node: Text) {
     previous.source = current
   }
   const source = previous?.source ?? current
-  const output = translateText(source)
+  const output = translateForNode(source, node)
   if (!previous) textSources.set(node, { source, output })
   else {
     previous.source = source
@@ -63,7 +74,7 @@ function translateAttributes(element: Element) {
     let state = states?.get(name)
     if (state && current !== state.source && current !== state.output) state = { source: current, output: current }
     const source = state?.source ?? current
-    const output = translateText(source)
+    const output = translateForNode(source, element)
     if (!states) {
       states = new Map()
       attributeSources.set(element, states)

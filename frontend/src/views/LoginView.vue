@@ -106,7 +106,8 @@ async function submit() {
   loading.value = true
   try {
     await auth.login({ ...form })
-    ElMessage.success(t('Signed in successfully'))
+    // 命令式通知保留英文原文，由 DOM 国际化层翻译并在切换语言时恢复。
+    ElMessage.success('Signed in successfully')
     router.push('/dashboard')
   } catch (error: any) {
     ElMessage.error(error.message)

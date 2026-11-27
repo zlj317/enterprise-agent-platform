@@ -20,24 +20,36 @@ Screenshots are intentionally captured after step 8. The README is intentionally
 ## 2. Repository Additions
 
 ```text
+platform-common/                 # 两版共享契约、领域服务、Repository 与基础设施
+  pom.xml
+  src/main/java/com/railway/agent/
+
 docs/
   Dual-Edition-Design.md
   Dual-Edition-Implementation.md
-  images/
+  2026-11-26-实现进度与暂停待办.md
+  images/                         # 34 张成品界面截图
 
 frontend/
+  Dockerfile
+  Dockerfile.microservices
+  nginx.conf
+  nginx.microservices.conf
+  scripts/
+    verify-frontend.mjs
   src/i18n/
     index.ts
+    runtime.ts
     zh-CN.ts
     en-US.ts
   src/stores/
+    auth.ts
     preferences.ts
   src/components/
     PreferenceControls.vue
 
 microservices/
   pom.xml
-  README.md
   platform-kernel/
   openapi-gateway/
   iam-service/
@@ -50,14 +62,17 @@ microservices/
   job-scheduler/
   db/
   docker/
-  scripts/
 
+docker-compose.yml
 docker-compose.microservices.yml
 .env.microservices.example
 scripts/
   start-monolith.ps1
   start-microservices.ps1
+  stop-local.ps1
   stop-microservices.ps1
+  smoke_test.py
+  capture-screenshots.mjs
   verify-docs.py
 ```
 
@@ -89,8 +104,8 @@ Keep the existing Vue, Element Plus, Pinia, ECharts, MarkdownIt, and Vite versio
 - `agent_theme` stores `light` or `dark`.
 - Default is `light`.
 - The document root receives `data-theme`.
-- Element Plus dark CSS variables are loaded globally.
-- Semantic tokens replace hardcoded colors.
+- Element Plus CSS variables are mapped globally to the project semantic design tokens.
+- Semantic tokens replace hardcoded colors in both themes.
 - Inline chart and progress colors use token variables or computed token values.
 
 ### 3.4 Localization checklist
@@ -126,29 +141,28 @@ The following remain unchanged:
 - Existing single-JAR packaging.
 - Existing `docker-compose.yml` topology.
 
-Only the shared frontend is changed for localization and themes. Backend error translation is handled at the frontend HTTP boundary so the monolith API contract remains stable.
+The public controller paths, response envelopes, security semantics, profiles, and single-JAR packaging remain compatible. Backend internals were refactored into Controller → Service → Repository/DAO layers, with reusable contracts and services moved to `platform-common`. Backend error translation is handled at the frontend HTTP boundary so the monolith API contract remains stable.
 
 ## 5. Microservice Reactor
 
 ### 5.1 Build model
 
-`microservices/pom.xml` is the parent reactor. Each service produces its own executable Spring Boot JAR.
+`microservices/pom.xml` is the parent reactor. Each service produces its own executable Spring Boot JAR. Both editions depend on the independently built `platform-common` module for shared contracts, domain services, repositories, and infrastructure.
 
-To avoid divergence, unchanged domain classes may be compiled from the existing backend source tree through Maven source includes. Classes that cross a bounded-context boundary are excluded and replaced by microservice adapters or dedicated implementations. The monolith source files are not moved or rewritten.
+The microservice reactor no longer includes or compiles the monolith source tree. Microservice-only security, signed internal communication, outbox access, and resource exposure live in `platform-kernel`; bounded-context adapters and service-owned repositories remain inside each service. A clean environment must install `platform-common` before building `microservices/pom.xml` directly.
 
 ### 5.2 Shared kernel
 
-`platform-kernel` contains:
+`platform-common` contains the shared API response/exception contracts, pagination, ID/trace/current-user utilities, tenant-aware JDBC helpers, idempotency support, `PermissionService`, shared domain services, and repositories.
 
-- Common API response and exception contracts.
-- Pagination, ID, trace, and current-user utilities.
-- Tenant-aware JDBC repository helpers.
-- Idempotency support.
-- Microservice `PermissionService`.
+`platform-kernel` contains only microservice-specific infrastructure:
+
 - Internal HMAC signing and verification.
-- Gateway identity filter.
-- Feign request interceptor for service-to-service calls.
-- Generic domain resource controller.
+- Internal identity headers and downstream identity filter.
+- Feign request interceptor and signed internal client.
+- Microservice security configuration.
+- Outbox access and remote audit adapter.
+- Generic resource controller enabled only by services that own registered resources.
 
 ### 5.3 Service implementation
 
@@ -271,6 +285,7 @@ Expected endpoints:
 
 ```text
 Frontend:      http://127.0.0.1:5173
+Parallel UI:   http://127.0.0.1:5174  # only when the monolith frontend is already running
 Gateway:       http://127.0.0.1:9000
 IAM:           http://127.0.0.1:9011
 Agent core:    http://127.0.0.1:9012
@@ -290,11 +305,11 @@ Copy-Item .env.microservices.example .env
 docker compose -f docker-compose.microservices.yml up -d --build
 ```
 
-Nacos, MySQL, Redis, MinIO, RocketMQ, Prometheus, and SkyWalking are included in the topology. Default credentials are for local evaluation only.
+MySQL 8.4 is part of the default topology. Redis, MinIO, Nacos, RocketMQ, Prometheus, and SkyWalking are optional services started with the `middleware` Compose profile. Default credentials are for local evaluation only.
 
 ## 9. Middleware Installation Outline
 
-Detailed tutorials will be included in the final README. The implementation uses these baseline procedures:
+The final README contains the complete version, download, installation, and project-configuration guide. The implementation uses these baseline procedures:
 
 ### 9.1 MySQL 8.4
 
@@ -317,14 +332,14 @@ Detailed tutorials will be included in the final README. The implementation uses
 1. Download the Nacos server distribution.
 2. Start standalone mode with an embedded Derby database for evaluation.
 3. Configure authentication before non-local use.
-4. Enable Nacos discovery in microservice service configuration.
+4. Keep static service addresses for the current baseline; production adoption requires explicit Nacos configuration and runtime verification.
 
 ### 9.4 RocketMQ 5.5.1
 
 1. Download the binary distribution.
 2. Start NameServer and Broker.
-3. Configure `ROCKETMQ_NAME_SERVER`.
-4. Enable event publishing in production/container mode.
+3. Configure `ROCKETMQ_NAME_SERVER` when adopting RocketMQ.
+4. Keep the database outbox as the current baseline; production adoption requires explicit publisher/consumer configuration and runtime verification.
 
 ### 9.5 MinIO
 
@@ -359,16 +374,20 @@ Additional checks:
 ### 10.2 Monolith
 
 ```powershell
-mvn -f backend/pom.xml test
+mvn test
+mvn -f backend/pom.xml -DskipTests package
+$env:BASE_URL = "http://127.0.0.1:8080"
 python scripts/smoke_test.py
 ```
 
 ### 10.3 Microservice
 
 ```powershell
-mvn -f microservices/pom.xml clean package
-.\scripts\start-microservices.ps1
-python scripts/smoke_test.py --base-url http://127.0.0.1:9000
+mvn -f platform-common/pom.xml install
+mvn -f microservices/pom.xml -DskipTests package
+.\scripts\start-microservices.ps1 -SkipBuild
+$env:BASE_URL = "http://127.0.0.1:9000"
+python scripts/smoke_test.py
 ```
 
 Required smoke flows:
@@ -392,15 +411,15 @@ python scripts/verify-docs.py
 
 The verifier checks:
 
-- README image paths.
-- Mermaid diagram fences.
-- Required middleware links.
-- Required deployment and startup headings.
-- Screenshot manifest completeness.
+- Local links and image paths in README and every `docs/*.md` file.
+- Balanced code fences and supported Mermaid diagram types.
+- Required README sections, the single complete `<details>` gallery, and official middleware links.
+- Exact consistency between the screenshot manifest, `docs/images/`, and README gallery references.
+- Screenshot count and a minimum file-size sanity check.
 
 ## 11. Screenshot Manifest
 
-The full gallery will include the following finished-product screens:
+The finished gallery contains 34 screens captured at a consistent 1440-pixel width after the final theme fix:
 
 ```text
 01-login.png
@@ -429,22 +448,30 @@ The full gallery will include the following finished-product screens:
 22-governance-resilience.png
 22a-governance-webhooks.png
 23-resource-directory.png
-24-microservice-architecture.png
+24-microservice-dashboard.png
+24a-microservice-chat.png
 25-language-theme-controls.png
+26-dashboard-dark.png
+27-chat-dark.png
+28-login-zh.png
+29-dashboard-zh.png
+30-chat-zh.png
+31-governance-zh.png
 ```
 
 Representative images are embedded directly in README. The complete list is placed inside a “View more” `<details>` section.
 
 ## 12. Completion Checklist
 
-- [ ] Design documents reviewed.
-- [ ] Shared i18n/theme infrastructure added.
-- [ ] All monolith screens localized and themed.
-- [ ] Microservice reactor and kernel build.
-- [ ] All ten microservice deployables build.
-- [ ] Monolith smoke tests pass.
-- [ ] Microservice smoke tests pass.
-- [ ] Middleware installation guides verified.
-- [ ] Screenshots captured.
-- [ ] README diagrams and galleries added.
-- [ ] Documentation link verification passes.
+- [x] Design documents reviewed.
+- [x] Shared i18n/theme infrastructure added.
+- [x] All monolith screens localized and themed.
+- [x] Microservice reactor and kernel build.
+- [x] All nine Java microservice deployables plus the RAG sidecar build/start in local mode.
+- [x] Monolith smoke tests pass.
+- [x] Microservice smoke tests pass.
+- [x] Middleware installation guides documented; optional middleware runtime adoption remains out of scope.
+- [x] Screenshots captured.
+- [x] README diagrams and galleries added.
+- [x] Documentation link verification passes.
+- [ ] Docker image build and Compose startup verified in an environment with Docker Engine.
